@@ -86,14 +86,104 @@ propertyChanged(NativeTray *tray, xcb_window_t window, xcb_atom_t xembedInfo) {
   CHECK(nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&event));
 }
 
+static void checkAnchors(xcb_connection_t *manager,
+                         xcb_connection_t *client,
+                         xcb_window_t root,
+                         const xcb_window_t *icons,
+                         size_t count) {
+  syncConnection(manager);
+  syncConnection(client);
+  size_t checked = 0;
+  xcb_generic_event_t *event;
+  while ((event = xcb_poll_for_event(client))) {
+    if (event->response_type == (XCB_CONFIGURE_NOTIFY | 0x80U)) {
+      xcb_configure_notify_event_t *msg = (xcb_configure_notify_event_t *)event;
+      for (size_t i = 0; i < count; i++) {
+        if (msg->window != icons[i])
+          continue;
+        xcb_translate_coordinates_reply_t *pos =
+            xcb_translate_coordinates_reply(
+                client,
+                xcb_translate_coordinates(client, icons[i], root, 0, 0),
+                NULL);
+        CHECK(pos && msg->x == pos->dst_x && msg->y == pos->dst_y);
+        free(pos);
+        checked++;
+      }
+    }
+    free(event);
+  }
+  CHECK(checked == count);
+}
+
+static void checkPopupPosition(NativeTray *tray,
+                               xcb_connection_t *c,
+                               xcb_screen_t *screen,
+                               xcb_window_t icon) {
+  xcb_atom_t leader = atom(c, "WM_CLIENT_LEADER");
+  xcb_atom_t type = atom(c, "_NET_WM_WINDOW_TYPE");
+  xcb_atom_t popup = atom(c, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
+  xcb_change_property(
+      c, XCB_PROP_MODE_REPLACE, icon, leader, XCB_ATOM_WINDOW, 32, 1, &icon);
+  xcb_warp_pointer(c, XCB_NONE, icon, 0, 0, 0, 0, 5, 5);
+  xcb_window_t previous = XCB_NONE;
+  for (int i = 0; i < 4; i++) {
+    xcb_window_t menu = xcb_generate_id(c);
+    uint32_t override = 1;
+    int16_t initial = i == 1 ? 300 : 0;
+    xcb_create_window(c,
+                      screen->root_depth,
+                      menu,
+                      screen->root,
+                      initial,
+                      28,
+                      150,
+                      40,
+                      0,
+                      XCB_WINDOW_CLASS_INPUT_OUTPUT,
+                      screen->root_visual,
+                      XCB_CW_OVERRIDE_REDIRECT,
+                      &override);
+    xcb_window_t owner = i == 0 ? menu : icon;
+    xcb_change_property(
+        c, XCB_PROP_MODE_REPLACE, menu, leader, XCB_ATOM_WINDOW, 32, 1, &owner);
+    xcb_change_property(
+        c, XCB_PROP_MODE_REPLACE, menu, type, XCB_ATOM_ATOM, 32, 1, &popup);
+    xcb_map_window(c, menu);
+    syncConnection(c);
+    xcb_map_notify_event_t map = {.response_type = XCB_MAP_NOTIFY,
+                                  .event = screen->root,
+                                  .window = menu,
+                                  .override_redirect = 1};
+    nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&map);
+    checkWindow(c, menu, i < 2 ? initial : 886, 150, true);
+    if (i == 3)
+      checkWindow(c, previous, 886, 150, false);
+    previous = menu;
+  }
+}
+
 int main(void) {
   xcb_connection_t *manager = xcb_connect(NULL, NULL);
   xcb_connection_t *client = xcb_connect(NULL, NULL);
   CHECK(!xcb_connection_has_error(manager));
   CHECK(!xcb_connection_has_error(client));
   xcb_screen_t *screen = xcb_setup_roots_iterator(xcb_get_setup(manager)).data;
-  NativeTray *tray =
-      nativeTrayCreate(manager, screen, screen->root, 30, "#191A21");
+  xcb_window_t panel = xcb_generate_id(manager);
+  xcb_create_window(manager,
+                    screen->root_depth,
+                    panel,
+                    screen->root,
+                    0,
+                    0,
+                    1100,
+                    40,
+                    0,
+                    XCB_WINDOW_CLASS_INPUT_OUTPUT,
+                    screen->root_visual,
+                    0,
+                    NULL);
+  NativeTray *tray = nativeTrayCreate(manager, screen, panel, 30, "#191A21");
   CHECK(tray != NULL);
   CHECK(nativeTrayAcquire(tray));
   xcb_atom_t xembedInfo = atom(client, "_XEMBED_INFO");
@@ -125,7 +215,13 @@ int main(void) {
   xcb_window_t host = parentOf(manager, containers[0]);
   CHECK(nativeTrayIconCount(tray) == 3);
   CHECK(nativeTrayWidth(tray) == 57);
+  uint32_t events = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+  for (size_t i = 0; i < 3; i++)
+    xcb_change_window_attributes(client, icons[i], XCB_CW_EVENT_MASK, &events);
+  syncConnection(client);
+  nativeTraySetY(tray, 44);
   nativeTrayLayout(tray, 100);
+  checkAnchors(manager, client, screen->root, icons, 2);
   checkWindow(manager, host, 100, 57, true);
   checkWindow(manager, containers[1], 0, 28, true);
   checkWindow(manager, containers[0], 29, 28, true);
@@ -137,10 +233,15 @@ int main(void) {
   CHECK(!nativeTrayRefresh(tray));
   nativeTrayLayout(tray, 100);
   CHECK(nativeTrayWidth(tray) == 86);
+  checkAnchors(manager, client, screen->root, icons, 3);
+  nativeTraySetY(tray, 4);
+  nativeTrayLayout(tray, 950);
+  checkAnchors(manager, client, screen->root, icons, 3);
   checkWindow(manager, icons[2], 0, 28, true);
   checkWindow(manager, containers[2], 0, 28, true);
   checkWindow(manager, containers[1], 29, 28, true);
   checkWindow(manager, containers[0], 58, 28, true);
+  checkPopupPosition(tray, manager, screen, icons[2]);
 
   /* Hidden middle and leading icons must not leave empty slots or gaps. */
   setMapped(client, icons[1], xembedInfo, false);

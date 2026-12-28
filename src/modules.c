@@ -1471,7 +1471,7 @@ void moduleTimer(const PanelConfig *c,
         sizeof(body),
         c,
         c->colorTimerBg,
-        active ? c->colorUrgent : c->colorClock,
+        active ? c->colorWarning : c->colorClock,
         text);
   snprintf(s->timer,
            sizeof(s->timer),

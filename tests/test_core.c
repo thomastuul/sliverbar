@@ -1084,8 +1084,11 @@ int main(int argc, char **argv) {
   CHECK(strstr(timerPanelState.timer, "timer|reset") != NULL);
   CHECK(strstr(timerPanelState.timer, "timer|up") != NULL);
   CHECK(strstr(timerPanelState.timer, "timer|down") != NULL);
+  strcpy(cfg.colorTimerBg, "#19382E");
+  strcpy(cfg.colorWarning, "#FFF58A");
   moduleTimer(&cfg, &timerPanelState, 12, TIMER_DISPLAY_SET, 0);
-  CHECK(strstr(timerPanelState.timer, cfg.colorUrgent) != NULL);
+  CHECK(strstr(timerPanelState.timer, "%{B#19382E}%{F#FFF58A}") != NULL);
+  CHECK(strstr(timerPanelState.timer, cfg.colorWarning) != NULL);
   CHECK(strstr(timerPanelState.timer, "12%{O4}") != NULL);
   CHECK(strstr(timerPanelState.timer, "󰀡") != NULL);
   CHECK(strstr(timerPanelState.timer, "%{O9}") != NULL);
@@ -1093,11 +1096,11 @@ int main(int argc, char **argv) {
       "󰪞", "󰪟", "󰪠", "󰪡", "󰪢", "󰪣", "󰪤", "󰪥"};
   for (unsigned frame = 0; frame < TIMER_ANIMATION_FRAMES; frame++) {
     moduleTimer(&cfg, &timerPanelState, 11, TIMER_DISPLAY_RUNNING, frame);
-    CHECK(strstr(timerPanelState.timer, cfg.colorUrgent) != NULL);
+    CHECK(strstr(timerPanelState.timer, cfg.colorWarning) != NULL);
     CHECK(strstr(timerPanelState.timer, TIMER_ANIMATION_GLYPHS[frame]) != NULL);
   }
   moduleTimer(&cfg, &timerPanelState, 10, TIMER_DISPLAY_PAUSED, 0);
-  CHECK(strstr(timerPanelState.timer, cfg.colorUrgent) != NULL);
+  CHECK(strstr(timerPanelState.timer, cfg.colorWarning) != NULL);
   CHECK(strstr(timerPanelState.timer, "󰚎") != NULL);
   moduleTimer(&cfg, &timerPanelState, 0, TIMER_DISPLAY_EXPIRED, 0);
   CHECK(strstr(timerPanelState.timer, cfg.colorClock) != NULL);

@@ -155,10 +155,10 @@ Der integrierte Timer benötigt kein externes Timerprogramm.
 
 | Zustand               | Anzeige                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------ |
-| leer                  | grünes Standardsymbol                                                                |
-| eingestellt           | rote Minutenangabe und Symbol für einen gestellten Timer                             |
-| laufend               | rote Minutenangabe und achtteilige Animation                                         |
-| pausiert              | rote Minutenangabe und Pausensymbol                                                  |
+| leer                  | Standardsymbol in `color_clock`                                                      |
+| eingestellt           | Minutenangabe in `color_warning` und Symbol für einen gestellten Timer               |
+| laufend               | Minutenangabe in `color_warning` und achtteilige Animation                           |
+| pausiert              | Minutenangabe in `color_warning` und Pausensymbol                                    |
 | regulär abgelaufen    | Ablaufsymbol während der Tonwiedergabe beziehungsweise kurz bei nicht startbarem Ton |
 | manuell zurückgesetzt | Rücksetzsymbol für 1,5 Sekunden                                                      |
 

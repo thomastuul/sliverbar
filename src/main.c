@@ -1928,7 +1928,8 @@ int main(int argc, char **argv) {
            cfg.height);
   xcb_atom_t active = atom(x, "_NET_ACTIVE_WINDOW"),
              utf8 = atom(x, "UTF8_STRING"), netname = atom(x, "_NET_WM_NAME");
-  uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+  uint32_t mask =
+      XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
   xcb_change_window_attributes(x, root, XCB_CW_EVENT_MASK, &mask);
   xcb_flush(x);
   xfd = xcb_get_file_descriptor(x);

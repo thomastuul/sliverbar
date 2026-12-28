@@ -16,6 +16,7 @@
 typedef struct {
   xcb_window_t window;
   xcb_window_t container;
+  xcb_window_t anchoredMenu;
   int width;
   bool mapped;
   bool embedded;
@@ -31,6 +32,7 @@ struct NativeTray {
   xcb_atom_t manager;
   xcb_atom_t xembed;
   xcb_atom_t xembedInfo;
+  xcb_atom_t clientLeader, windowType, popupMenu;
   int panelHeight;
   int iconHeight;
   int gap;
@@ -135,13 +137,18 @@ static int scaledWidth(NativeTray *tray, xcb_window_t window) {
   return width;
 }
 
-static void sendConfigure(NativeTray *tray, const TrayIcon *icon) {
+static void sendConfigure(NativeTray *tray,
+                          const TrayIcon *icon,
+                          int offsetX,
+                          int offsetY) {
   xcb_configure_notify_event_t configured = {0};
   configured.response_type = XCB_CONFIGURE_NOTIFY;
   configured.event = icon->window;
   configured.window = icon->window;
-  configured.x = 0;
-  configured.y = 0;
+  // The actual child stays at (0,0) in its container. GTK uses the synthetic
+  // ConfigureNotify in root coordinates to position menus beside the icon.
+  configured.x = (int16_t)(tray->layoutX + offsetX);
+  configured.y = (int16_t)(tray->layoutY + offsetY);
   configured.width = (uint16_t)icon->width;
   configured.height = (uint16_t)tray->iconHeight;
   configured.border_width = 0;
@@ -288,6 +295,9 @@ NativeTray *nativeTrayCreate(xcb_connection_t *connection,
   tray->selection = internAtom(connection, selectionName);
   tray->opcode = internAtom(connection, "_NET_SYSTEM_TRAY_OPCODE");
   tray->manager = internAtom(connection, "MANAGER");
+  tray->clientLeader = internAtom(connection, "WM_CLIENT_LEADER");
+  tray->windowType = internAtom(connection, "_NET_WM_WINDOW_TYPE");
+  tray->popupMenu = internAtom(connection, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
   tray->xembed = internAtom(connection, "_XEMBED");
   tray->xembedInfo = internAtom(connection, "_XEMBED_INFO");
   tray->hostWindow = xcb_generate_id(connection);
@@ -443,10 +453,98 @@ void nativeTrayDestroy(NativeTray *tray) {
   free(tray);
 }
 
+static uint32_t
+property32(NativeTray *tray, xcb_window_t w, xcb_atom_t key, xcb_atom_t type) {
+  xcb_get_property_reply_t *r = xcb_get_property_reply(
+      tray->connection,
+      xcb_get_property(tray->connection, 0, w, key, type, 0, 1),
+      NULL);
+  uint32_t value = 0;
+  if (r && r->type == type && r->format == 32 &&
+      xcb_get_property_value_length(r) == 4)
+    memcpy(&value, xcb_get_property_value(r), sizeof(value));
+  free(r);
+  return value;
+}
+
+// Some GTK tray clients place menus at the root origin despite receiving
+// absolute ConfigureNotify coordinates. Only move the pointed client's own
+// override-redirect popup, and only if it opened at the wrong edge.
+static void anchorTrayMenu(NativeTray *tray,
+                           const xcb_map_notify_event_t *map) {
+  if (!tray->visible || !tray->iconCount || !map->override_redirect ||
+      map->event != tray->screen->root || map->window == tray->hostWindow)
+    return;
+  if (property32(tray, map->window, tray->windowType, XCB_ATOM_ATOM) !=
+      tray->popupMenu)
+    return;
+  xcb_connection_t *c = tray->connection;
+  xcb_get_geometry_reply_t *g =
+      xcb_get_geometry_reply(c, xcb_get_geometry(c, map->window), NULL);
+  if (!g)
+    return;
+  int width = g->width;
+  bool misplaced = g->x == 0 && g->y >= 0 && g->y <= tray->panelHeight * 2 &&
+                   width < tray->layoutX;
+  free(g);
+  if (!misplaced)
+    return;
+  xcb_query_pointer_reply_t *pointer =
+      xcb_query_pointer_reply(c, xcb_query_pointer(c, tray->hostWindow), NULL);
+  if (!pointer)
+    return;
+  xcb_window_t container = pointer->child;
+  free(pointer);
+  for (size_t i = 0; i < tray->iconCount; i++) {
+    TrayIcon *icon = &tray->icons[i];
+    if (!icon->mapped || icon->container != container)
+      continue;
+    uint32_t leader =
+        property32(tray, icon->window, tray->clientLeader, XCB_ATOM_WINDOW);
+    if (!leader ||
+        leader !=
+            property32(tray, map->window, tray->clientLeader, XCB_ATOM_WINDOW))
+      return;
+    xcb_get_geometry_reply_t *panel =
+        xcb_get_geometry_reply(c, xcb_get_geometry(c, tray->panelWindow), NULL);
+    if (!panel)
+      return;
+    int x = tray->layoutRight - width;
+    if (x < panel->x)
+      x = panel->x;
+    uint32_t pos[] = {(uint32_t)x, (uint32_t)(panel->y + panel->height)};
+    free(panel);
+    // IBus can map multiple copies of the same top-level menu on one click.
+    // Keep only the most recent misplaced popup associated with this icon.
+    if (icon->anchoredMenu && icon->anchoredMenu != map->window &&
+        property32(
+            tray, icon->anchoredMenu, tray->clientLeader, XCB_ATOM_WINDOW) ==
+            leader)
+      xcb_unmap_window(c, icon->anchoredMenu);
+    icon->anchoredMenu = map->window;
+    xcb_configure_window(
+        c, map->window, XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y, pos);
+    xcb_flush(c);
+    return;
+  }
+}
+
 bool nativeTrayHandleEvent(NativeTray *tray, const xcb_generic_event_t *event) {
   if (!tray || !tray->ownsSelection)
     return false;
   uint8_t type = event->response_type & 0x7fU;
+  if (type == XCB_UNMAP_NOTIFY || type == XCB_DESTROY_NOTIFY) {
+    xcb_window_t w = type == XCB_UNMAP_NOTIFY
+                         ? ((const xcb_unmap_notify_event_t *)event)->window
+                         : ((const xcb_destroy_notify_event_t *)event)->window;
+    for (size_t i = 0; i < tray->iconCount; i++)
+      if (tray->icons[i].anchoredMenu == w)
+        tray->icons[i].anchoredMenu = XCB_NONE;
+  }
+  if (type == XCB_MAP_NOTIFY && !(event->response_type & 0x80U)) {
+    anchorTrayMenu(tray, (const xcb_map_notify_event_t *)event);
+    return false;
+  }
   if (type == XCB_CLIENT_MESSAGE) {
     const xcb_client_message_event_t *message =
         (const xcb_client_message_event_t *)event;
@@ -553,8 +651,9 @@ void nativeTrayLayout(NativeTray *tray, int x) {
       xcb_unmap_window(tray->connection, icon->container);
       continue;
     }
+    int offsetY = (tray->panelHeight - tray->iconHeight) / 2;
     uint32_t values[] = {(uint32_t)cursor,
-                         (uint32_t)((tray->panelHeight - tray->iconHeight) / 2),
+                         (uint32_t)offsetY,
                          (uint32_t)icon->width,
                          (uint32_t)tray->iconHeight,
                          0};
@@ -577,7 +676,7 @@ void nativeTrayLayout(NativeTray *tray, int x) {
         XCB_CONFIG_WINDOW_X | XCB_CONFIG_WINDOW_Y | XCB_CONFIG_WINDOW_WIDTH |
             XCB_CONFIG_WINDOW_HEIGHT | XCB_CONFIG_WINDOW_BORDER_WIDTH,
         clientValues);
-    sendConfigure(tray, icon);
+    sendConfigure(tray, icon, cursor, offsetY);
     if (icon->mapped)
       xcb_map_window(tray->connection, icon->window);
     cursor += icon->width + tray->gap;

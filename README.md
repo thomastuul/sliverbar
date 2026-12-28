@@ -496,7 +496,7 @@ but not started uses `U+F0021`. While the countdown runs, the eight glyphs
 `U+F0A9E` through `U+F0AA5` advance every 125 milliseconds and repeat once per
 second. Starting or resuming begins with `U+F0A9E`; a paused timer uses
 `U+F068E`. Set, running, and paused timers show their remaining whole minutes
-to the left in `color_urgent`. After a manual reset, `U+F0023` is shown for 1.5
+to the left in `color_warning`. After a manual reset, `U+F0023` is shown for 1.5
 seconds unless the timer is wound again first. A right click on an already idle
 timer does not show reset feedback.
 
