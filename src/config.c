@@ -482,15 +482,16 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
       return 0;                                                                \
     }                                                                          \
   } while (0)
-#define COLOR(key, field)                                                      \
+#define COLOR_OPTION(key, field, allowNone)                                    \
   do {                                                                         \
     if (!strcmp(k, key)) {                                                     \
-      if (!validColor(v))                                                      \
+      if (!validColor(v) && !((allowNone) && !strcmp(v, "none")))              \
         return -1;                                                             \
       copy(c->field, sizeof(c->field), v);                                     \
       return 0;                                                                \
     }                                                                          \
   } while (0)
+#define COLOR(key, field) COLOR_OPTION(key, field, false)
   STR("font", font);
   STR("icon_font", iconFont);
   STR("wm_name", wmName);
@@ -617,7 +618,12 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
   COLOR("color_timer_bg", colorTimerBg);
   COLOR("color_title_bg", colorTitleBg);
   COLOR("color_tray_bg", colorTrayBg);
-  COLOR("color_workspace_underline", colorWorkspaceUnderline);
+  COLOR_OPTION("color_workspace_underline", colorWorkspaceUnderline, true);
+  COLOR_OPTION("color_workspace_occupied_underline",
+               colorWorkspaceOccupiedUnderline,
+               true);
+  COLOR_OPTION(
+      "color_workspace_empty_underline", colorWorkspaceEmptyUnderline, true);
   COLOR("color_panel_bg", colorPanelBg);
   COLOR("color_bg", colorBg);
   COLOR("color_fg", colorFg);
@@ -658,6 +664,7 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
   }
 #undef STR
 #undef COLOR
+#undef COLOR_OPTION
   long n;
 #define NUM(key, field, min, max)                                              \
   do {                                                                         \

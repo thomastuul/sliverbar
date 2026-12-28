@@ -1249,6 +1249,20 @@ void moduleWeather(const PanelConfig *c, PanelState *s) {
 static const char *const WORKSPACE_NUMBER_ICONS[] = {
     "󰬺", "󰬻", "󰬼", "󰬽", "󰬾", "󰬿", "󰭀", "󰭁", "󰭂"};
 
+static void workspaceUnderlineMarkup(const PanelConfig *c,
+                                     bool occupied,
+                                     char *markup,
+                                     size_t size) {
+  const char *color = occupied ? c->colorWorkspaceOccupiedUnderline
+                               : c->colorWorkspaceEmptyUnderline;
+  if (!*color)
+    color = *c->colorWorkspaceUnderline ? c->colorWorkspaceUnderline
+                                        : c->colorNetwork;
+  markup[0] = '\0';
+  if (strcmp(color, "none") != 0)
+    snprintf(markup, size, "%%{U%s}%%{+w}", color);
+}
+
 void moduleWorkspace(const PanelConfig *c, PanelState *s, const char *report) {
   static const char *icons[] = {
       "", "", "", "", "", "", "", "", ""};
@@ -1272,9 +1286,10 @@ void moduleWorkspace(const PanelConfig *c, PanelState *s, const char *report) {
       focused = type == 'M';
       idx = 0;
     } else if (strchr("OoFfUu", type) && focused) {
+      bool occupied = type != 'F' && type != 'f';
       if (isupper((unsigned char)type)) {
         s->focusedWorkspaceKnown = true;
-        s->focusedWorkspaceOccupied = type != 'F';
+        s->focusedWorkspaceOccupied = occupied;
       }
       const char *fg = c->colorFree, *bg = c->colorFreeBg;
       if (type == 'O' || type == 'U') {
@@ -1290,19 +1305,19 @@ void moduleWorkspace(const PanelConfig *c, PanelState *s, const char *report) {
         fg = c->colorUrgent;
         bg = c->colorUrgentBg;
       }
-      char part[512];
+      char underline[32], part[512];
+      workspaceUnderlineMarkup(c, occupied, underline, sizeof(underline));
       const char *tag =
           idx < 9 ? (s->workspaceNumericIcons ? WORKSPACE_NUMBER_ICONS[idx]
                                               : icons[idx])
                   : name;
       snprintf(part,
                sizeof(part),
-               "%%{F%s}%%{B%s}%%{U%s}%%{+w}%%{A1:workspace|%s:} %s "
+               "%%{F%s}%%{B%s}%s%%{A1:workspace|%s:} %s "
                "%%{A}%%{B-}%%{F-}%%{-u}",
                fg,
                bg,
-               c->colorWorkspaceUnderline[0] ? c->colorWorkspaceUnderline
-                                             : c->colorNetwork,
+               underline,
                name,
                tag);
       strncat(
@@ -1355,19 +1370,20 @@ void moduleWorkspaceEwmh(const PanelConfig *c,
       fg = c->colorOccupied;
       bg = c->colorOccupiedBg;
     }
-    char fallback[16], label[128], part[512];
+    char fallback[16], label[128], underline[32], part[512];
+    workspaceUnderlineMarkup(
+        c, snapshot->occupied[i], underline, sizeof(underline));
     snprintf(fallback, sizeof(fallback), "%u", (unsigned)i + 1U);
     shellQuoteAction(snapshot->names[i][0] ? snapshot->names[i] : fallback,
                      label,
                      sizeof(label));
     snprintf(part,
              sizeof(part),
-             "%%{F%s}%%{B%s}%%{U%s}%%{+w}%%{A1:workspace|%zu:} %s "
+             "%%{F%s}%%{B%s}%s%%{A1:workspace|%zu:} %s "
              "%%{A}%%{B-}%%{F-}%%{-u}",
              fg,
              bg,
-             c->colorWorkspaceUnderline[0] ? c->colorWorkspaceUnderline
-                                           : c->colorNetwork,
+             underline,
              i,
              s->workspaceNumericIcons && i < 9 ? WORKSPACE_NUMBER_ICONS[i]
                                                : label);

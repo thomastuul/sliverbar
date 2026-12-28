@@ -93,6 +93,8 @@ typedef struct {
   char colorTitleBg[16];
   char colorTrayBg[16];
   char colorWorkspaceUnderline[16];
+  char colorWorkspaceOccupiedUnderline[16];
+  char colorWorkspaceEmptyUnderline[16];
   int workspaceUnderline;
   int height, clickableAreas, underline, blockPadding, volumeStep;
   int brightnessStep;

@@ -623,6 +623,8 @@ int main(int argc, char **argv) {
       "module_cpu=disabled\n"
       "logout_command=bspc "
       "quit\nworkspace_underline=3\ncolor_workspace_underline=#ABCDEF\n"
+      "color_workspace_occupied_underline=#56AABB\n"
+      "color_workspace_empty_underline=none\n"
       "power_actions=lock,logout,reboot,poweroff\npower_confirm=logout,reboot,"
       "poweroff\n"
       "module_timer=enabled\ntimer_sound=/tmp/timer.oga\n";
@@ -635,6 +637,8 @@ int main(int argc, char **argv) {
   CHECK(!strcmp(cfg.logoutCommand, "bspc quit"));
   CHECK(cfg.workspaceUnderline == 3 &&
         !strcmp(cfg.colorWorkspaceUnderline, "#ABCDEF"));
+  CHECK(!strcmp(cfg.colorWorkspaceOccupiedUnderline, "#56AABB"));
+  CHECK(!strcmp(cfg.colorWorkspaceEmptyUnderline, "none"));
   CHECK(powerActionAllowed(cfg.powerActions, "logout"));
   CHECK(powerActionAllowed(cfg.powerConfirm, "logout"));
   CHECK(cfg.blockPadding == 9);
@@ -1421,9 +1425,10 @@ int main(int argc, char **argv) {
                                    routeInterface,
                                    sizeof(routeInterface)) != 0);
 
-  WorkspaceSnapshot snapshot = {.count = 3, .current = 1};
+  WorkspaceSnapshot snapshot = {.count = 4, .current = 1};
   snapshot.occupied[0] = true;
   snapshot.occupied[1] = true;
+  snapshot.occupied[2] = true;
   snapshot.urgent[2] = true;
   strcpy(snapshot.names[0], "web");
   strcpy(snapshot.names[1], "code");
@@ -1431,9 +1436,10 @@ int main(int argc, char **argv) {
   moduleWorkspaceEwmh(&cfg, &state, &snapshot);
   CHECK(state.focusedWorkspaceKnown);
   CHECK(state.focusedWorkspaceOccupied);
-  CHECK(strstr(state.workspace, "%{+w}"));
-  CHECK(strstr(state.workspace, "workspace|0") != NULL);
-  CHECK(strstr(state.workspace, "workspace|1") != NULL);
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|0:}"));
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|1:}"));
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|2:}"));
+  CHECK(strstr(state.workspace, "%{B#191A21}%{A1:workspace|3:}"));
   CHECK(strstr(state.workspace, cfg.colorFocusedOccupied) != NULL);
   CHECK(strstr(state.workspace, cfg.colorUrgent) != NULL);
 
@@ -1441,12 +1447,16 @@ int main(int argc, char **argv) {
   moduleWorkspaceEwmh(&cfg, &state, &snapshot);
   CHECK(state.focusedWorkspaceKnown);
   CHECK(!state.focusedWorkspaceOccupied);
+  CHECK(strstr(state.workspace, "%{B#21222C}%{A1:workspace|1:}"));
 
   moduleWorkspace(&cfg, &state, "WMDP-3:O1:o2:f3:LT:TT:G");
   CHECK(state.focusedWorkspaceKnown);
   CHECK(state.focusedWorkspaceOccupied);
   CHECK(strstr(state.workspace, "%{F#69FF94}%{B#191A21}") != NULL);
   CHECK(strstr(state.workspace, "%{F#ff5555}%{B#191A21}") != NULL);
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|1:}"));
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|2:}"));
+  CHECK(strstr(state.workspace, "%{B#191A21}%{A1:workspace|3:}"));
   CHECK(strstr(state.workspace, "[TILED]") != NULL);
 
   moduleWorkspace(&cfg, &state, "WMDP-3:U1:u2:f3:LT:TT:G");
@@ -1455,10 +1465,13 @@ int main(int argc, char **argv) {
   CHECK(strstr(state.workspace, "%{F#69FF94}%{B#191A21}") != NULL);
   CHECK(strstr(state.workspace, "%{F#FF6E6E}%{B#343746}") != NULL);
   CHECK(strstr(state.workspace, "%{F#343746}%{B#FF6E6E}") == NULL);
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|1:}"));
+  CHECK(strstr(state.workspace, "%{U#56AABB}%{+w}%{A1:workspace|2:}"));
 
   moduleWorkspace(&cfg, &state, "WMDP-3:F1:o2:f3:LT:TT:G");
   CHECK(state.focusedWorkspaceKnown);
   CHECK(!state.focusedWorkspaceOccupied);
+  CHECK(strstr(state.workspace, "%{B#21222C}%{A1:workspace|1:}"));
 
   const char *numberIcons[] = {
       "󰬺", "󰬻", "󰬼", "󰬽", "󰬾", "󰬿", "󰭀", "󰭁", "󰭂"};
@@ -1501,6 +1514,18 @@ int main(int argc, char **argv) {
   state.workspaceNumericIcons = false;
   moduleWorkspaceEwmh(&cfg, &state, &snapshot);
   CHECK(strcmp(state.workspace, originalWorkspaces) == 0);
+
+  cfg.colorWorkspaceOccupiedUnderline[0] = '\0';
+  strcpy(cfg.colorWorkspaceEmptyUnderline, "#F01234");
+  moduleWorkspace(&cfg, &state, "WMDP-3:F1:o2:f3:LT:TT:G");
+  CHECK(strstr(state.workspace, "%{U#F01234}%{+w}%{A1:workspace|1:}"));
+  CHECK(strstr(state.workspace, "%{U#ABCDEF}%{+w}%{A1:workspace|2:}"));
+  CHECK(strstr(state.workspace, "%{U#F01234}%{+w}%{A1:workspace|3:}"));
+  strcpy(cfg.colorWorkspaceOccupiedUnderline, "none");
+  moduleWorkspaceEwmh(&cfg, &state, &snapshot);
+  CHECK(strstr(state.workspace, "%{B#191A21}%{A1:workspace|0:}"));
+  CHECK(strstr(state.workspace, "%{U#F01234}%{+w}%{A1:workspace|1:}"));
+  CHECK(strstr(state.workspace, "%{U#F01234}%{+w}%{A1:workspace|3:}"));
 
   PanelConfig weatherConfig;
   configDefaults(&weatherConfig);
