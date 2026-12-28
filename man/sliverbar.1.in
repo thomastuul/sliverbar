@@ -122,6 +122,26 @@ Set panel height, underline thickness, horizontal module padding in pixels, and
 the maximum active-title length. The native panel also ellipsizes the title to
 the pixel width available between the left- and right-aligned blocks.
 .TP
+.B panel_transparent
+Request transparency with a 32-bit ARGB visual and an X11 compositor.
+Otherwise use color_panel_bg. The tray stays opaque.
+.TP
+.B module_radius, module_gap, module_margin_y, panel_margin_x
+Set corner radius, space between modules, vertical module margins and
+horizontal panel margins in pixels. All default to zero.
+.TP
+.B module_padding_x
+Alias for block_padding (default 6 pixels).
+.TP
+.B color_<module>_bg
+Override color_bg for a module, for example color_timer_bg or color_tray_bg.
+The timer uses color_clock when idle and color_warning for its icon and
+minutes when set, running or paused.
+.TP
+.B workspace_underline, color_workspace_underline
+Set workspace underline thickness in pixels (zero disables it) and color.
+Defaults are underline and color_network respectively.
+.TP
 .B language
 .BR auto ,
 .BR de ,

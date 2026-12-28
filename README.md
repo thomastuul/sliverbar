@@ -173,10 +173,12 @@ this project.
 Visibility keybindings should target the `sliverbar` application name. A
 dedicated top-level tray host gives XEmbed clients correct screen coordinates
 for their popups and follows the panel's visibility internally. It uses the
-configured block background and advertises itself as a dock window so
+tray background (`color_tray_bg`, default `color_bg`) and advertises itself as a dock window so
 compositors render it as a seamless part of the panel. The renderer reserves
 the host's measured width. Sliverbar does not require the external `trayer`
-package.
+package. If a client such as IBus opens its menu at the far left of the
+screen, Sliverbar moves it below the tray and suppresses duplicate popups
+for the selected client.
 
 Tray clients requesting XEmbed visibility are shown even when Bluetooth is
 disabled. Hidden clients keep their registration but reserve no icon space or
@@ -266,6 +268,31 @@ zero-based RandR index selects one explicitly; `all` spans the complete X
 screen. Sliverbar recomputes its window, strut, tray, and popup bounds when the
 layout changes. If RandR or the configured monitor is unavailable, the root
 screen is the safe fallback.
+
+### Floating modules
+
+For rounded modules with transparent gaps, try these settings in `panel.conf`:
+
+```ini
+panel_transparent=true
+module_radius=10
+module_gap=6
+module_margin_y=4
+panel_margin_x=8
+module_padding_x=10
+color_timer_bg=#282A36
+underline=0
+workspace_underline=2
+color_workspace_underline=#45F5E0
+```
+
+Dimensions are in pixels. Allow room for the font and both vertical margins.
+Transparency requires a 32-bit ARGB visual and an X11 compositor. Otherwise
+the panel uses `color_panel_bg`. The tray stays opaque.
+
+Use `color_<module>_bg` to override `color_bg` for individual modules, e.g.
+`color_system_bg` for CPU information. The last three settings above keep
+an underline on workspaces only. See [USAGE.md](USAGE.md) for all module names.
 
 ### Application roles
 
@@ -496,7 +523,7 @@ but not started uses `U+F0021`. While the countdown runs, the eight glyphs
 `U+F0A9E` through `U+F0AA5` advance every 125 milliseconds and repeat once per
 second. Starting or resuming begins with `U+F0A9E`; a paused timer uses
 `U+F068E`. Set, running, and paused timers show their remaining whole minutes
-to the left in `color_warning`. After a manual reset, `U+F0023` is shown for 1.5
+to the left. Both the icon and the minutes use `color_warning`. After a manual reset, `U+F0023` is shown for 1.5
 seconds unless the timer is wound again first. A right click on an already idle
 timer does not show reset feedback.
 

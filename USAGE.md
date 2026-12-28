@@ -151,7 +151,9 @@ Weitere Skriptvoraussetzungen und Laufzeitdateien beschreibt die
 
 ### E – Timer
 
-Der integrierte Timer benötigt kein externes Timerprogramm.
+Der integrierte Timer benötigt kein externes Timerprogramm. Sobald du eine
+Dauer einstellst, erscheinen Symbol und Minuten in `color_warning`. Diese
+Farbe bleibt auch beim Starten und Pausieren erhalten.
 
 | Zustand               | Anzeige                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------ |
@@ -421,10 +423,14 @@ Popup geöffnet. Es entsteht kein Agenda-Cache auf der Festplatte.
 Sliverbar besitzt einen nativen XEmbed-System-Tray und übernimmt die
 `_NET_SYSTEM_TRAY_Sn`-Auswahl des verwendeten X-Screens. Tray-Clients werden in
 ein eigenes Hostfenster eingebettet; dessen gemessene Breite wird beim Rendern
-reserviert. Das Hostfenster verwendet den konfigurierten Blockhintergrund und
+reserviert. Das Hostfenster verwendet `color_tray_bg` (Standard `color_bg`) und
 wird gegenüber Compositors als Dockfenster ausgewiesen, damit es nahtlos in der
 Leiste erscheint. Ein zusätzliches `trayer` ist nicht erforderlich und sollte
 nicht parallel laufen.
+
+Öffnet ein Tray-Client wie IBus sein Menü irrtümlich am linken Bildschirmrand,
+verschiebt Sliverbar es unter den Tray. Die Korrektur betrifft nur Menüs des
+angeklickten Clients und verhindert doppelte Pop-ups.
 
 **Mausaktionen:** hängen von der jeweils eingebetteten Tray-Anwendung ab.
 
@@ -759,31 +765,38 @@ Damit ist Sliverbar nicht nur eine formatierte Statuszeile, sondern ein
 eigenständiges Panel mit Anzeige, Eingabe, Zustandsverwaltung, Popups,
 Workspace-Integration und System-Tray.
 
-### Floating modules (0.14.0)
+### Schwebende Module
 
-Set `panel_transparent=true` to request a 32-bit ARGB panel with a running
-X11 compositor. Without a matching visual the panel uses its solid background.
-The tray stays opaque and uses its own inset host window.
+Mit diesen Beispielwerten erhält die Leiste abgerundete Module mit Abstand
+zueinander. Alle Maße sind in Pixeln angegeben.
 
-All distances are pixels. Use `module_radius=10`, `module_gap=6`,
-`module_margin_y=4`, `panel_margin_x=8` and `module_padding_x=10`
-(an alias for block_padding). Defaults are zero except block padding (6).
-Leave enough panel height for the font and both vertical margins.
+```ini
+panel_transparent=true
+module_radius=10
+module_gap=6
+module_margin_y=4
+panel_margin_x=8
+module_padding_x=10
+color_timer_bg=#282A36
+```
 
-The optional keys `color_<module>_bg` accept #RRGGBB and default to color_bg.
-Supported names are launcher, title, clock, system, battery, screencast,
-volume, network, brightness, weather, timer, inhibitor, tray and power.
-Use `color_power` for the power glyph. Workspace state colors remain separate.
+`module_padding_x` ist ein Alias für `block_padding` (Standard 6). Die übrigen
+Abstände und der Radius sind standardmäßig null. Plane bei der Höhe Platz für
+die Schrift und beide vertikalen Ränder ein. Die abgerundeten Ecken begrenzen
+auch die Klickfläche.
 
-### Floating module fixes (0.14.1)
+Transparenz benötigt ein 32-Bit-ARGB-Visual und einen X11-Compositor. Ohne
+diese Voraussetzungen verwendet die Leiste `color_panel_bg`. Sie prüft jede
+Sekunde, ob der Compositor wieder verfügbar ist. Der Tray bleibt undurchsichtig
+und verschwindet, wenn er leer ist. Sliverbar übernimmt den Tray zwei Sekunden
+nach dem ersten Bild und wiederholt die Ankündigung nach einer und drei
+weiteren Sekunden, damit auch spät gestartete Clients andocken können.
 
-When the X11 compositor is absent, transparent panels temporarily use
-`color_panel_bg`. The panel checks the compositor selection on each one-second
-tick and restores transparency when the compositor returns. Rounded corners
-use the same outline for drawing and button hit testing. The XEmbed tray hides
-its host when empty. It waits two one-second ticks after the first frame before
-claiming the tray and repeats its announcement after another one and three
-ticks to let late clients dock.
+Mit `color_<modul>_bg` setzt du den Hintergrund im Format `#RRGGBB` (Standard
+`color_bg`). Zulässig sind `launcher`, `title`, `clock`, `system`, `battery`,
+`screencast`, `volume`, `network`, `brightness`, `weather`, `timer`, `inhibitor`,
+`tray` und `power`. `color_power` färbt das Ein/Aus-Symbol. Die Arbeitsflächen
+behalten ihre eigenen Zustandsfarben.
 
 ### Unterstreichung der Arbeitsflächen (0.15.0)
 
