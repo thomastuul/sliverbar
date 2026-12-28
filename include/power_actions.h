@@ -28,8 +28,11 @@ size_t powerActionList(const PanelConfig *config,
                        const char *selection,
                        PowerAction *actions,
                        size_t capacity);
+const char *powerBackendName(const PowerAction *actions, size_t count);
 unsigned powerActionRetryDelay(unsigned failedAttempts);
 const char *powerActionLabel(const PanelConfig *config, const char *id);
-int powerActionExecute(const char *id);
+int powerActionExecute(const PanelConfig *config,
+                       const char *id,
+                       pid_t *logoutPid);
 
 #endif

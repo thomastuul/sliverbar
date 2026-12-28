@@ -63,8 +63,8 @@ task-specific exceptions. It runs:
 - CLI-only compilation without XCB;
 - CTest;
 - ASan/UBSan tests;
-- automated X11 tests under Xvfb;
-- multiple EDS/XCB configurations;
+- automated X11 tests under Xvfb, including logout tests with xdotool;
+- Clang, no-EDS, minimal and no-GIO builds with CTest;
 - the `sliverbar --version` check.
 
 Use rootless Podman instead of Docker with:

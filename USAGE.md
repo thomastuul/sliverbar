@@ -151,14 +151,16 @@ Weitere Skriptvoraussetzungen und Laufzeitdateien beschreibt die
 
 ### E – Timer
 
-Der integrierte Timer benötigt kein externes Timerprogramm.
+Der integrierte Timer benötigt kein externes Timerprogramm. Sobald du eine
+Dauer einstellst, erscheinen Symbol und Minuten in `color_warning`. Diese
+Farbe bleibt auch beim Starten und Pausieren erhalten.
 
 | Zustand               | Anzeige                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------ |
-| leer                  | grünes Standardsymbol                                                                |
-| eingestellt           | rote Minutenangabe und Symbol für einen gestellten Timer                             |
-| laufend               | rote Minutenangabe und achtteilige Animation                                         |
-| pausiert              | rote Minutenangabe und Pausensymbol                                                  |
+| leer                  | Standardsymbol in `color_clock`                                                      |
+| eingestellt           | Minutenangabe in `color_warning` und Symbol für einen gestellten Timer               |
+| laufend               | Minutenangabe in `color_warning` und achtteilige Animation                           |
+| pausiert              | Minutenangabe in `color_warning` und Pausensymbol                                    |
 | regulär abgelaufen    | Ablaufsymbol während der Tonwiedergabe beziehungsweise kurz bei nicht startbarem Ton |
 | manuell zurückgesetzt | Rücksetzsymbol für 1,5 Sekunden                                                      |
 
@@ -421,10 +423,14 @@ Popup geöffnet. Es entsteht kein Agenda-Cache auf der Festplatte.
 Sliverbar besitzt einen nativen XEmbed-System-Tray und übernimmt die
 `_NET_SYSTEM_TRAY_Sn`-Auswahl des verwendeten X-Screens. Tray-Clients werden in
 ein eigenes Hostfenster eingebettet; dessen gemessene Breite wird beim Rendern
-reserviert. Das Hostfenster verwendet den konfigurierten Blockhintergrund und
+reserviert. Das Hostfenster verwendet `color_tray_bg` (Standard `color_bg`) und
 wird gegenüber Compositors als Dockfenster ausgewiesen, damit es nahtlos in der
 Leiste erscheint. Ein zusätzliches `trayer` ist nicht erforderlich und sollte
 nicht parallel laufen.
+
+Öffnet ein Tray-Client wie IBus sein Menü irrtümlich am linken Bildschirmrand,
+verschiebt Sliverbar es unter den Tray. Die Korrektur betrifft nur Menüs des
+angeklickten Clients und verhindert doppelte Pop-ups.
 
 **Mausaktionen:** hängen von der jeweils eingebetteten Tray-Anwendung ab.
 
@@ -442,13 +448,24 @@ Power-Block. Das interne Menü fragt die Fähigkeiten von
 - Neustart;
 - Ausschalten.
 
-`power_actions=auto` prüft alle bekannten Aktionen in der dargestellten
+`power_actions=auto` prüft die logind-Aktionen in der dargestellten
 Reihenfolge und blendet über logind nicht verfügbare Aktionen aus. Alternativ
 bestimmt eine kommaseparierte Liste die erlaubte und sortierte Teilmenge.
 `power_confirm` legt die bestätigungspflichtigen Aktionen fest. Sperren wird nur
-angeboten, wenn ein bekannter ScreenSaver-Dienst registriert ist. Eine
-allgemeine Logout-Aktion wird nicht geraten, weil sie vom jeweiligen Desktop
-oder Window-Manager abhängt.
+angeboten, wenn ein bekannter ScreenSaver-Dienst registriert ist. Die Aktion `logout` erfordert einen expliziten Eintrag in
+`power_actions` und einen verfügbaren Befehl in `logout_command`. Für bspwm
+kannst du die folgenden Einstellungen verwenden.
+
+```ini
+logout_command=bspc quit
+power_actions=lock,logout,suspend,hibernate,suspend_then_hibernate,hybrid_sleep,reboot,poweroff
+power_confirm=logout,suspend,hibernate,suspend_then_hibernate,hybrid_sleep,reboot,poweroff
+```
+
+Entferne `logout` aus `power_actions`, um den Eintrag auszublenden.
+Entferne ihn nur aus `power_confirm`, um die Sitzung ohne Rückfrage zu beenden.
+Der Befehl wird ohne Shell gestartet. Für komplexere Abläufe kannst du ein
+ausführbares Skript angeben. `power_actions=auto` enthält keine Abmeldung.
 
 Wenn die Standby-Sperre aktiv ist, löst eine bestätigte Schlafaktion sie vor
 dem Aufruf. Schlägt die Aktion fehl, stellt Sliverbar die Sperre wieder her.
@@ -747,3 +764,65 @@ Eigenschaften:
 Damit ist Sliverbar nicht nur eine formatierte Statuszeile, sondern ein
 eigenständiges Panel mit Anzeige, Eingabe, Zustandsverwaltung, Popups,
 Workspace-Integration und System-Tray.
+
+### Schwebende Module
+
+Mit diesen Beispielwerten erhält die Leiste abgerundete Module mit Abstand
+zueinander. Alle Maße sind in Pixeln angegeben.
+
+```ini
+panel_transparent=true
+module_radius=10
+module_gap=6
+module_margin_y=4
+panel_margin_x=8
+module_padding_x=10
+color_timer_bg=#282A36
+```
+
+`module_padding_x` ist ein Alias für `block_padding` (Standard 6). Die übrigen
+Abstände und der Radius sind standardmäßig null. Plane bei der Höhe Platz für
+die Schrift und beide vertikalen Ränder ein. Die abgerundeten Ecken begrenzen
+auch die Klickfläche.
+
+Transparenz benötigt ein 32-Bit-ARGB-Visual und einen X11-Compositor. Ohne
+diese Voraussetzungen verwendet die Leiste `color_panel_bg`. Sie prüft jede
+Sekunde, ob der Compositor wieder verfügbar ist. Der Tray bleibt undurchsichtig
+und verschwindet, wenn er leer ist. Sliverbar übernimmt den Tray zwei Sekunden
+nach dem ersten Bild und wiederholt die Ankündigung nach einer und drei
+weiteren Sekunden, damit auch spät gestartete Clients andocken können.
+
+Mit `color_<modul>_bg` setzt du den Hintergrund im Format `#RRGGBB` (Standard
+`color_bg`). Zulässig sind `launcher`, `title`, `clock`, `system`, `battery`,
+`screencast`, `volume`, `network`, `brightness`, `weather`, `timer`, `inhibitor`,
+`tray` und `power`. `color_power` färbt das Ein/Aus-Symbol. Die Arbeitsflächen
+behalten ihre eigenen Zustandsfarben.
+
+### Unterstreichung der Arbeitsflächen (0.15.0)
+
+```ini
+underline=0
+workspace_underline=2
+color_workspace_underline=#45F5E0
+```
+
+`workspace_underline` steuert die Dicke in Pixeln (0 bis 32). Null schaltet
+die Linie aus. Seit 0.15.1 begrenzt die Leiste die Stärke auf ein Achtel
+der Höhe zwischen den vertikalen Rändern, abgerundet auf ganze Pixel.
+Bei 2 bis 7 Pixeln verfügbarer Höhe ist maximal ein Pixel möglich.
+Symbole werden über der Linie gezeichnet. Ohne explizite Einstellungen übernehmen die Arbeitsflächen
+die Stärke von `underline` und die Farbe von `color_network`. Die Optionen
+gelten für bspwm und EWMH.
+
+### Abmeldungen und Diagnose (0.15.1)
+
+Direkte Befehle wie `logout_command=bspc quit` funktionieren auch ohne GIO.
+Der Ersatzparser akzeptiert bis zu 16 Argumente einschließlich Programmname,
+Anführungszeichen und maskierte Leerzeichen. Er führt keine Shell-Erweiterungen aus.
+Sliverbar überwacht den gestarteten Prozess, protokolliert Fehler und meldet sie
+über `notify-send`, sofern verfügbar. Bei einem Terminal oder Desktop-Starter
+ist nur der Startvorgang bzw. der Terminalprozess beobachtbar.
+
+`--diagnose` zeigt unter `power.backend` die verfügbaren Aktionsquellen an.
+`configured` steht für den konfigurierten Abmeldebefehl, `logind-dbus` für
+Systemaktionen, `mixed` für beide und `unavailable` für keine verfügbare Aktion.

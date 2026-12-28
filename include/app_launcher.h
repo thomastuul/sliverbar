@@ -31,6 +31,9 @@ void appDescribeTerminal(const PanelConfig *config,
                          char *output,
                          size_t outputSize);
 bool appSpecAvailable(const PanelConfig *config, const char *spec);
+int appLaunchSpecTracked(const PanelConfig *config,
+                         const char *spec,
+                         pid_t *child);
 int appLaunchSpec(const PanelConfig *config, const char *spec);
 bool appCanOpenFile(const char *path);
 int appOpenFile(const char *path);

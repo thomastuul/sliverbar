@@ -30,6 +30,11 @@ cmake --preset container-minimal
 cmake --build --preset container-minimal
 ctest --preset container-minimal
 
+# Keep the minimal build with GIO and separately test the fallback argv parser.
+cmake -S . -B build/no-gio -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON -DSLIVERBAR_EDS=OFF
+cmake --build build/no-gio --parallel
+ctest --test-dir build/no-gio --output-on-failure
+
 expected="sliverbar $(cat VERSION)"
 actual="$(build/container-release/sliverbar --version)"
 test "$actual" = "$expected"

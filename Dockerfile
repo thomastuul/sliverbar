@@ -23,6 +23,7 @@ RUN apt-get update \
         pkg-config \
         shared-mime-info \
         xauth \
+        xdotool \
         x11-xserver-utils \
         xvfb \
     && localedef -i de_DE -f UTF-8 de_DE.UTF-8 \

@@ -25,7 +25,8 @@ void configDefaults(PanelConfig *c) {
   copy(c->powerActions, sizeof(c->powerActions), "auto");
   copy(c->powerConfirm,
        sizeof(c->powerConfirm),
-       "suspend,hibernate,suspend_then_hibernate,hybrid_sleep,reboot,poweroff");
+       "logout,suspend,hibernate,suspend_then_hibernate,hybrid_sleep,reboot,"
+       "poweroff");
   copy(c->terminal, sizeof(c->terminal), "auto");
   copy(c->systemMonitor, sizeof(c->systemMonitor), "auto");
   copy(c->networkSettings, sizeof(c->networkSettings), "auto");
@@ -69,6 +70,7 @@ void configDefaults(PanelConfig *c) {
   copy(c->agendaSourceColor, 16, "#6272A4");
   c->height = 25;
   c->clickableAreas = 30;
+  c->workspaceUnderline = -1; // Inherit underline unless explicitly set.
   c->blockPadding = 6;
   c->volumeStep = 2;
   c->brightnessStep = 5;
@@ -536,6 +538,15 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
       return -1;
     return 0;
   }
+  if (!strcmp(k, "panel_transparent")) {
+    if (!strcmp(v, "true"))
+      c->panelTransparent = true;
+    else if (!strcmp(v, "false"))
+      c->panelTransparent = false;
+    else
+      return -1;
+    return 0;
+  }
   STR("timer_sound", timerSound);
   STR("power_actions", powerActions);
   STR("power_confirm", powerConfirm);
@@ -550,6 +561,9 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
     return 0;
   }
   STR("launcher", launcher);
+  if (!strcmp(k, "logout_command") && strlen(v) >= sizeof(c->logoutCommand))
+    return -1;
+  STR("logout_command", logoutCommand);
   STR("power_menu", powerMenu);
   STR("weather_cache", weatherCache);
   if (!strcmp(k, "weather_image")) {
@@ -588,6 +602,22 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
   MODULE("inhibitor", moduleInhibitor);
   MODULE("timer", moduleTimer);
 #undef MODULE
+  COLOR("color_clock_bg", colorClockBg);
+  COLOR("color_system_bg", colorSystemBg);
+  COLOR("color_battery_bg", colorBatteryBg);
+  COLOR("color_screencast_bg", colorScreencastBg);
+  COLOR("color_volume_bg", colorVolumeBg);
+  COLOR("color_network_bg", colorNetworkBg);
+  COLOR("color_brightness_bg", colorBrightnessBg);
+  COLOR("color_weather_bg", colorWeatherBg);
+  COLOR("color_launcher_bg", colorLauncherBg);
+  COLOR("color_power", colorPower);
+  COLOR("color_power_bg", colorPowerBg);
+  COLOR("color_inhibitor_bg", colorInhibitorBg);
+  COLOR("color_timer_bg", colorTimerBg);
+  COLOR("color_title_bg", colorTitleBg);
+  COLOR("color_tray_bg", colorTrayBg);
+  COLOR("color_workspace_underline", colorWorkspaceUnderline);
   COLOR("color_panel_bg", colorPanelBg);
   COLOR("color_bg", colorBg);
   COLOR("color_fg", colorFg);
@@ -640,7 +670,13 @@ static int assign(PanelConfig *c, const char *k, const char *v) {
   } while (0)
   NUM("height", height, 1, 512);
   NUM("clickable_areas", clickableAreas, 1, 255);
+  NUM("workspace_underline", workspaceUnderline, 0, 32);
   NUM("underline", underline, 0, 32);
+  NUM("module_radius", moduleRadius, 0, 128);
+  NUM("module_gap", moduleGap, 0, 64);
+  NUM("module_margin_y", moduleMarginY, 0, 128);
+  NUM("panel_margin_x", panelMarginX, 0, 128);
+  NUM("module_padding_x", blockPadding, 0, 64);
   NUM("block_padding", blockPadding, 0, 64);
   NUM("volume_step", volumeStep, 1, 100);
   NUM("brightness_step", brightnessStep, 1, 100);
@@ -756,6 +792,7 @@ int configLoad(PanelConfig *c,
   fclose(f);
   const char *const POWER_LISTS[] = {c->powerActions, c->powerConfirm};
   static const char *const POWER_IDS[] = {"lock",
+                                          "logout",
                                           "suspend",
                                           "hibernate",
                                           "suspend_then_hibernate",
@@ -768,12 +805,12 @@ int configLoad(PanelConfig *c,
     char list[256];
     copy(list, sizeof(list), POWER_LISTS[listIndex]);
     char *save = NULL;
-    bool seen[7] = {0};
+    bool seen[sizeof(POWER_IDS) / sizeof(POWER_IDS[0])] = {0};
     for (char *id = strtok_r(list, ",", &save); id;
          id = strtok_r(NULL, ",", &save)) {
       id = trim(id);
       bool found = false;
-      for (size_t i = 0; i < 7; i++)
+      for (size_t i = 0; i < sizeof(POWER_IDS) / sizeof(POWER_IDS[0]); i++)
         if (!strcmp(id, POWER_IDS[i])) {
           if (seen[i])
             break;

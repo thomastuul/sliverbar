@@ -51,6 +51,7 @@ typedef struct {
   char workspaceBackend[16];
   char applicationLauncher[16], powerMenuMode[16];
   char powerActions[256], powerConfirm[256];
+  char logoutCommand[PANEL_PATH_MAX];
   char terminal[64], location[128], language[16];
   char systemMonitor[256], networkSettings[256], volumeSettings[256];
   char calendar[256], tasks[256];
@@ -74,6 +75,25 @@ typedef struct {
   char colorWarning[16], colorCritical[16], colorBrightness[16];
   char agendaEventColor[16], agendaTaskColor[16], agendaOverdueColor[16],
       agendaSourceColor[16];
+  bool panelTransparent;
+  int moduleRadius, moduleGap, moduleMarginY, panelMarginX;
+  char colorClockBg[16];
+  char colorSystemBg[16];
+  char colorBatteryBg[16];
+  char colorScreencastBg[16];
+  char colorVolumeBg[16];
+  char colorNetworkBg[16];
+  char colorBrightnessBg[16];
+  char colorWeatherBg[16];
+  char colorLauncherBg[16];
+  char colorPower[16];
+  char colorPowerBg[16];
+  char colorInhibitorBg[16];
+  char colorTimerBg[16];
+  char colorTitleBg[16];
+  char colorTrayBg[16];
+  char colorWorkspaceUnderline[16];
+  int workspaceUnderline;
   int height, clickableAreas, underline, blockPadding, volumeStep;
   int brightnessStep;
   unsigned weatherInterval, networkInterval, titleMax;
@@ -99,21 +119,14 @@ typedef struct {
 } PanelConfig;
 
 typedef struct {
-  bool available;
-  bool capacityValid;
-  int capacityPercent;
-  bool statusValid;
-  char status[32];
-  bool chargeNowValid;
-  uint64_t chargeNow;
-  bool chargeFullValid;
-  uint64_t chargeFull;
-  bool chargeFullDesignValid;
-  uint64_t chargeFullDesign;
-  bool healthValid;
+  uint64_t chargeNow, chargeFull, chargeFullDesign;
   double healthPercent;
-  bool currentNowValid;
   int64_t currentNow;
+  int capacityPercent;
+  bool available, capacityValid, statusValid;
+  bool chargeNowValid, chargeFullValid, chargeFullDesignValid;
+  bool healthValid, currentNowValid;
+  char status[32];
 } BatteryDetails;
 
 typedef struct {

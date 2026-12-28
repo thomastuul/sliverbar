@@ -182,7 +182,7 @@ static void storeTitle(const char *title,
   snprintf(s->title,
            sizeof(s->title),
            "%%{B%s}%%{F%s}%%{+u} %s %%{-u}%%{F-}%%{B-}",
-           c->colorBg,
+           c->colorTitleBg[0] ? c->colorTitleBg : c->colorBg,
            c->colorFree,
            safe);
   if (getenv("SLIVERBAR_DEBUG"))
@@ -783,8 +783,7 @@ static int openBatteryDetails(NativePopup *popup,
     ADD_BATTERY_ROW(german ? "Ladezustand: %d %%" : "Charge level: %d %%",
                     details->capacityPercent);
   if (details->statusValid)
-    ADD_BATTERY_ROW(german ? "Status: %s" : "Status: %s",
-                    batteryStatusLabel(details->status, german));
+    ADD_BATTERY_ROW("Status: %s", batteryStatusLabel(details->status, german));
   if (details->chargeNowValid)
     ADD_BATTERY_ROW(german ? "Aktuelle Ladungsmenge: %.3f Ah"
                            : "Current charge: %.3f Ah",
@@ -1087,6 +1086,28 @@ renderTimer(const PanelConfig *config, PanelState *state, const Timer *timer) {
               timerAnimationFrame(timer, nowNs));
 }
 
+static void reportPowerFailure(const PanelConfig *config, const char *id) {
+  logMessage("ERROR", "Power action failed: %s", id);
+  if (!commandExists("notify-send"))
+    return;
+  char message[256];
+  bool german = panelLanguageIsGerman(config);
+  if (!strcmp(id, "logout"))
+    snprintf(message,
+             sizeof(message),
+             "%s",
+             german ? "Abmeldung fehlgeschlagen. Bitte logout_command in "
+                      "panel.conf prüfen."
+                    : "Logout failed. Check logout_command in panel.conf.");
+  else
+    snprintf(message,
+             sizeof(message),
+             german ? "Aktion fehlgeschlagen: %s" : "Action failed: %s",
+             powerActionLabel(config, id));
+  char *args[] = {"notify-send", "Sliverbar", message, NULL};
+  spawnDetached(args);
+}
+
 static void doAction(PanelConfig *c,
                      PanelState *s,
                      const char *line,
@@ -1101,6 +1122,7 @@ static void doAction(PanelConfig *c,
                      Inhibitor *inhibitor,
                      Timer *timer,
                      pid_t *timerSoundPid,
+                     pid_t *logoutPid,
                      pid_t *wifiConnectPid,
                      pid_t *wifiScanPid,
                      unsigned *wifiScanPolls,
@@ -1187,29 +1209,29 @@ static void doAction(PanelConfig *c,
     char spec[320];
     snprintf(spec, sizeof(spec), "desktop:%s", arg);
     appLaunchSpec(c, spec);
-  } else if (!strcmp(kind, "power_action") && arg) {
+  } else if (arg && (!strcmp(kind, "power_action") ||
+                     !strcmp(kind, "power_confirm"))) {
     if (!powerActionAllowed(c->powerActions, arg))
       return;
-    if (!powerActionAllowed(c->powerConfirm, arg))
-      powerActionExecute(arg);
-    else
+    bool confirmed = !strcmp(kind, "power_confirm");
+    bool requiresConfirmation = powerActionAllowed(c->powerConfirm, arg);
+    if (confirmed && !requiresConfirmation)
+      return;
+    if (!confirmed && requiresConfirmation) {
       openPowerConfirmation(
           popup, c, arg, sleepPowerAction(arg) && inhibitorActive(inhibitor));
-  } else if (!strcmp(kind, "power_confirm") && arg) {
-    if (!powerActionAllowed(c->powerActions, arg) ||
-        !powerActionAllowed(c->powerConfirm, arg))
       return;
-    bool restoreInhibitor = sleepPowerAction(arg) && inhibitorActive(inhibitor);
+    }
+    if (!strcmp(arg, "logout") && *logoutPid > 0)
+      return;
+    bool restoreInhibitor =
+        confirmed && sleepPowerAction(arg) && inhibitorActive(inhibitor);
     if (restoreInhibitor)
       inhibitorSetActive(inhibitor, false);
-    if (powerActionExecute(arg)) {
+    if (powerActionExecute(c, arg, logoutPid)) {
       if (restoreInhibitor)
         inhibitorSetActive(inhibitor, true);
-      if (commandExists("notify-send")) {
-        char *arguments[] = {
-            "notify-send", "Sliverbar", "Power action failed", NULL};
-        spawnDetached(arguments);
-      }
+      reportPowerFailure(c, arg);
     }
     moduleInhibitor(
         c, s, inhibitorAvailable(inhibitor), inhibitorActive(inhibitor));
@@ -1546,7 +1568,7 @@ static int runDiagnostics(const PanelConfig *config,
                       powerActions,
                       sizeof(powerActions) / sizeof(powerActions[0]));
   printf("power.backend=%s\n",
-         powerActionCount ? "logind-dbus" : "unavailable");
+         powerBackendName(powerActions, powerActionCount));
   printf("power.actions=%zu\n", powerActionCount);
   for (size_t i = 0; i < powerActionCount; i++)
     printf("power.action.%s=%s\n",
@@ -1906,7 +1928,8 @@ int main(int argc, char **argv) {
            cfg.height);
   xcb_atom_t active = atom(x, "_NET_ACTIVE_WINDOW"),
              utf8 = atom(x, "UTF8_STRING"), netname = atom(x, "_NET_WM_NAME");
-  uint32_t mask = XCB_EVENT_MASK_PROPERTY_CHANGE;
+  uint32_t mask =
+      XCB_EVENT_MASK_PROPERTY_CHANGE | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY;
   xcb_change_window_attributes(x, root, XCB_CW_EVENT_MASK, &mask);
   xcb_flush(x);
   xfd = xcb_get_file_descriptor(x);
@@ -2136,7 +2159,8 @@ int main(int argc, char **argv) {
       xcb_button_press_event_t click = {0};
       click.response_type = XCB_BUTTON_PRESS;
       click.event = nativePanelWindow(panel);
-      click.event_x = 4;
+      click.event_x = (int16_t)(cfg.panelMarginX + 4);
+      click.event_y = (int16_t)(cfg.height / 2);
       click.detail = BUTTONS[i];
       char smokeAction[64] = "";
       bool redraw = false;
@@ -2160,7 +2184,7 @@ int main(int argc, char **argv) {
                                  "notify|Native panel|space preserved",
                                  &actionX,
                                  &actionWidth) ||
-        actionX != smokeX || actionWidth <= 12) {
+        actionX != smokeX + cfg.panelMarginX || actionWidth <= 12) {
       logMessage("ERROR", "native smoke-test action bounds failed");
       nativePanelDestroy(panel);
       xcb_disconnect(x);
@@ -2180,6 +2204,8 @@ int main(int argc, char **argv) {
       close(lock);
       return 1;
     }
+    nativePanelTick(panel);
+    nativePanelTick(panel);
     if (smokeTestNativeTray(panel, x, screen)) {
       nativePanelDestroy(panel);
       xcb_disconnect(x);
@@ -2759,6 +2785,7 @@ int main(int argc, char **argv) {
   PanelState state = {0};
   Timer timer = {0};
   pid_t timerSoundPid = 0;
+  pid_t logoutPid = 0;
   pid_t wifiConnectPid = 0;
   pid_t wifiScanPid = 0;
   Child wifiQuery = {.readFd = -1, .writeFd = -1};
@@ -2816,6 +2843,7 @@ int main(int argc, char **argv) {
       uint64_t n;
       read(tfd, &n, sizeof(n));
       ticks += (unsigned)n;
+      nativePanelTick(panel);
       moduleClock(&cfg, &state);
       updateOpenAgenda(popup, &cfg, &agendaSnapshot);
       if (powerActionRetryTick && ticks >= powerActionRetryTick) {
@@ -2907,7 +2935,20 @@ int main(int argc, char **argv) {
           pid_t reaped;
           int status;
           while ((reaped = waitpid(-1, &status, WNOHANG)) > 0) {
-            if (reaped == weatherPid) {
+            if (reaped == logoutPid) {
+              logoutPid = 0;
+              if (!WIFEXITED(status) || WEXITSTATUS(status) != 0) {
+                if (WIFSIGNALED(status))
+                  logMessage("ERROR",
+                             "Logout command terminated by signal %d",
+                             WTERMSIG(status));
+                else if (WIFEXITED(status))
+                  logMessage("ERROR",
+                             "Logout command exited with status %d",
+                             WEXITSTATUS(status));
+                reportPowerFailure(&cfg, "logout");
+              }
+            } else if (reaped == weatherPid) {
               weatherPid = 0;
               moduleWeather(&cfg, &state);
               updateOpenWeatherForecast(popup, &cfg);
@@ -2997,7 +3038,8 @@ int main(int argc, char **argv) {
         dirty = true;
       }
     }
-    if (fds[4].revents & POLLIN) {
+    // Synchronous XCB replies can queue events after poll has returned.
+    {
       xcb_generic_event_t *ev;
       while ((ev = xcb_poll_for_event(x))) {
         bool redraw = false;
@@ -3019,6 +3061,7 @@ int main(int argc, char **argv) {
                      inhibitor,
                      &timer,
                      &timerSoundPid,
+                     &logoutPid,
                      &wifiConnectPid,
                      &wifiScanPid,
                      &wifiScanPolls,
@@ -3043,6 +3086,7 @@ int main(int argc, char **argv) {
                    inhibitor,
                    &timer,
                    &timerSoundPid,
+                   &logoutPid,
                    &wifiConnectPid,
                    &wifiScanPid,
                    &wifiScanPolls,
@@ -3171,6 +3215,7 @@ int main(int argc, char **argv) {
                  inhibitor,
                  &timer,
                  &timerSoundPid,
+                 &logoutPid,
                  &wifiConnectPid,
                  &wifiScanPid,
                  &wifiScanPolls,

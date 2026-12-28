@@ -331,6 +331,9 @@ static void drawMenu(NativePopup *popup) {
     drawText(popup, prompt, 10, 5, popup->config.colorClock);
     y += popup->rowHeight;
   }
+  const char *selectedColor = popup->config.colorFocus;
+  if (!g_ascii_strcasecmp(selectedColor, popup->config.colorFocusedFreeBg))
+    selectedColor = popup->config.colorFocusedFree;
   size_t visible = popup->matchCount - popup->top;
   if (visible > POPUP_VISIBLE_ROWS)
     visible = POPUP_VISIBLE_ROWS;
@@ -349,7 +352,7 @@ static void drawMenu(NativePopup *popup) {
              popup->items[popup->matches[position]].label,
              10,
              y + (int)row * popup->rowHeight + 5,
-             position == popup->selected ? popup->config.colorFocus
+             position == popup->selected ? selectedColor
                                          : popup->config.colorFree);
   }
   if (popup->matchCount == 0)

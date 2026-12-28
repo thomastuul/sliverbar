@@ -20,6 +20,7 @@
 static void blockPadded(char *out,
                         size_t n,
                         const PanelConfig *c,
+                        const char *bg,
                         const char *fg,
                         const char *text,
                         int leftPadding,
@@ -27,7 +28,7 @@ static void blockPadded(char *out,
   snprintf(out,
            n,
            "%%{B%s}%%{F%s}%%{+u}%%{O%d}%s%%{O%d}%%{-u}%%{F-}%%{B-}",
-           c->colorBg,
+           bg[0] ? bg : c->colorBg,
            fg,
            leftPadding,
            text,
@@ -37,9 +38,10 @@ static void blockPadded(char *out,
 static void block(char *out,
                   size_t n,
                   const PanelConfig *c,
+                  const char *bg,
                   const char *fg,
                   const char *text) {
-  blockPadded(out, n, c, fg, text, c->blockPadding, c->blockPadding);
+  blockPadded(out, n, c, bg, fg, text, c->blockPadding, c->blockPadding);
 }
 static void
 action(char *out, size_t n, int button, const char *command, const char *body) {
@@ -112,7 +114,7 @@ void moduleClock(const PanelConfig *c, PanelState *s) {
   const char *clockGlyph = moduleClockGlyph(c, (unsigned)tm.tm_hour);
   snprintf(text, sizeof(text), "%%{O4}%s%%{O8}%s%%{O8}%s", d, clockGlyph, t);
   char body[256];
-  block(body, sizeof(body), c, c->colorClock, text);
+  block(body, sizeof(body), c, c->colorClockBg, c->colorClock, text);
   char leftAction[384];
   if (appRoleAvailable(c, APP_ROLE_CALENDAR))
     action(leftAction, sizeof(leftAction), 1, "role|calendar", body);
@@ -158,7 +160,7 @@ void moduleCpu(const PanelConfig *c, PanelState *s) {
   char text[64], body[256], usage[16];
   snprintf(usage, sizeof(usage), "%.1f", use);
   snprintf(text, sizeof(text), "%%{O4}%s%%", usage);
-  block(body, sizeof(body), c, c->colorSystem, text);
+  block(body, sizeof(body), c, c->colorSystemBg, c->colorSystem, text);
   if (appRoleAvailable(c, APP_ROLE_SYSTEM_MONITOR))
     action(s->cpu, sizeof(s->cpu), 1, "role|system_monitor", body);
   else
@@ -323,7 +325,7 @@ void moduleBattery(const PanelConfig *c, PanelState *s) {
       : (s->batteryDetails.capacityValid && percent <= 20) ? c->colorWarning
                                                            : c->colorBattery;
   char body[256];
-  block(body, sizeof(body), c, fg, text);
+  block(body, sizeof(body), c, c->colorBatteryBg, fg, text);
   char leftAction[384];
   if (c->internalPowerProfilesAvailable)
     action(leftAction, sizeof(leftAction), 1, "power_profile|menu", body);
@@ -351,12 +353,17 @@ void moduleScreencast(const PanelConfig *c,
   block(s->screencast,
         sizeof(s->screencast),
         c,
+        c->colorScreencastBg,
         active ? c->colorCritical : c->colorFree,
         "");
   snprintf(p, sizeof(p), "%s/screencast.silent", runtime);
   if (active && access(p, F_OK) == 0)
-    block(
-        s->screencast, sizeof(s->screencast), c, c->colorCritical, " 󰍭");
+    block(s->screencast,
+          sizeof(s->screencast),
+          c,
+          c->colorScreencastBg,
+          c->colorCritical,
+          " 󰍭");
 }
 
 static bool pactlMaxRawVolume(const char *output, unsigned long *maximum) {
@@ -452,7 +459,12 @@ void moduleVolume(const PanelConfig *c, PanelState *s) {
   }
   char text[64], body[256], tmp[512];
   snprintf(text, sizeof(text), "%s%%{O4}%d%%", muted ? "" : "", level);
-  block(body, sizeof(body), c, muted ? c->colorMuted : c->colorVolume, text);
+  block(body,
+        sizeof(body),
+        c,
+        c->colorVolumeBg,
+        muted ? c->colorMuted : c->colorVolume,
+        text);
   if (appRoleAvailable(c, APP_ROLE_VOLUME_SETTINGS))
     action(tmp, sizeof(tmp), 1, "role|volume_settings", body);
   else
@@ -889,7 +901,7 @@ void moduleNetwork(const PanelConfig *c, PanelState *s) {
              sizeof(text),
              "%s",
              eth ? "󰈀" : (wifiText[0] ? wifiText : wifiSignalGlyph(-1)));
-  block(body, sizeof(body), c, c->colorNetwork, text);
+  block(body, sizeof(body), c, c->colorNetworkBg, c->colorNetwork, text);
   char tmp[768];
   if (c->internalNetworkMenuAvailable)
     action(tmp, sizeof(tmp), 3, "network|menu", body);
@@ -907,7 +919,7 @@ void moduleBrightnessValue(const PanelConfig *c, PanelState *s, int pct) {
     return;
   char text[64], body[256], tmp[512];
   snprintf(text, sizeof(text), "%%{O4}%d%%", pct);
-  block(body, sizeof(body), c, c->colorBrightness, text);
+  block(body, sizeof(body), c, c->colorBrightnessBg, c->colorBrightness, text);
   action(tmp, sizeof(tmp), 5, "brightness|down", body);
   action(s->brightness, sizeof(s->brightness), 4, "brightness|up", tmp);
 }
@@ -1222,7 +1234,7 @@ void moduleWeather(const PanelConfig *c, PanelState *s) {
   } else {
     snprintf(text, sizeof(text), "殺%%{O4}—%%{O8}﨎%%{O4}—");
   }
-  block(body, sizeof(body), c, c->colorWeather, text);
+  block(body, sizeof(body), c, c->colorWeatherBg, c->colorWeather, text);
   if (c->internalWeatherForecastAvailable)
     action(right, sizeof(right), 3, "weather|forecast", body);
   else
@@ -1285,11 +1297,12 @@ void moduleWorkspace(const PanelConfig *c, PanelState *s, const char *report) {
                   : name;
       snprintf(part,
                sizeof(part),
-               "%%{F%s}%%{B%s}%%{U%s}%%{+u}%%{A1:workspace|%s:} %s "
+               "%%{F%s}%%{B%s}%%{U%s}%%{+w}%%{A1:workspace|%s:} %s "
                "%%{A}%%{B-}%%{F-}%%{-u}",
                fg,
                bg,
-               c->colorNetwork,
+               c->colorWorkspaceUnderline[0] ? c->colorWorkspaceUnderline
+                                             : c->colorNetwork,
                name,
                tag);
       strncat(
@@ -1349,11 +1362,12 @@ void moduleWorkspaceEwmh(const PanelConfig *c,
                      sizeof(label));
     snprintf(part,
              sizeof(part),
-             "%%{F%s}%%{B%s}%%{U%s}%%{+u}%%{A1:workspace|%zu:} %s "
+             "%%{F%s}%%{B%s}%%{U%s}%%{+w}%%{A1:workspace|%zu:} %s "
              "%%{A}%%{B-}%%{F-}%%{-u}",
              fg,
              bg,
-             c->colorNetwork,
+             c->colorWorkspaceUnderline[0] ? c->colorWorkspaceUnderline
+                                           : c->colorNetwork,
              i,
              s->workspaceNumericIcons && i < 9 ? WORKSPACE_NUMBER_ICONS[i]
                                                : label);
@@ -1374,7 +1388,7 @@ void moduleStatic(const PanelConfig *c, PanelState *s) {
                           appSpecAvailable(c, c->launcher);
   if (moduleModeActive(c->moduleLauncher,
                        internalLauncher || externalLauncher)) {
-    block(body, sizeof(body), c, c->colorFg, "");
+    block(body, sizeof(body), c, c->colorLauncherBg, c->colorFg, "");
     action(s->launcher, sizeof(s->launcher), 1, "launcher", body);
   }
   bool internalPower = strcmp(c->powerMenuMode, "external") != 0 &&
@@ -1384,7 +1398,12 @@ void moduleStatic(const PanelConfig *c, PanelState *s) {
                        strcmp(c->powerMenuMode, "disabled") != 0 &&
                        appSpecAvailable(c, c->powerMenu);
   if (moduleModeActive(c->modulePower, internalPower || externalPower)) {
-    block(body, sizeof(body), c, c->colorFg, "");
+    block(body,
+          sizeof(body),
+          c,
+          c->colorPowerBg,
+          c->colorPower[0] ? c->colorPower : c->colorFg,
+          "");
     action(s->power, sizeof(s->power), 1, "power", body);
   }
 }
@@ -1400,6 +1419,7 @@ void moduleInhibitor(const PanelConfig *c,
   block(body,
         sizeof(body),
         c,
+        c->colorInhibitorBg,
         active ? c->colorWarning : c->colorFree,
         c->iconFont[0] ? "" : "☕");
   action(s->inhibitor, sizeof(s->inhibitor), 1, "inhibitor|toggle", body);
@@ -1447,7 +1467,12 @@ void moduleTimer(const PanelConfig *c,
     snprintf(text, sizeof(text), "%u%%{O4}%s", minutes, glyph);
   else
     snprintf(text, sizeof(text), "%s", glyph);
-  block(body, sizeof(body), c, active ? c->colorUrgent : c->colorClock, text);
+  block(body,
+        sizeof(body),
+        c,
+        c->colorTimerBg,
+        active ? c->colorWarning : c->colorClock,
+        text);
   snprintf(s->timer,
            sizeof(s->timer),
            "%%{A1:timer|toggle:}%%{A3:timer|reset:}"

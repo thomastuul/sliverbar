@@ -16,8 +16,8 @@ typedef struct {
   int argc;
   char **argv;
 #ifndef HAVE_GIO
-  char storage[256];
-  char *fallbackArgv[2];
+  char storage[PANEL_PATH_MAX];
+  char *fallbackArgv[PANEL_ARG_MAX + 1];
 #endif
 } ParsedCommand;
 
@@ -94,14 +94,39 @@ static bool parseCommand(const char *spec, ParsedCommand *parsed) {
   }
   return parsed->argc > 0 && parsed->argv[0][0];
 #else
-  if (strpbrk(command, " \t\r\n\"'\\"))
+  // Split directly into argv. Never expand shell operators or variables.
+  if (strlen(command) >= sizeof(parsed->storage))
     return false;
-  snprintf(parsed->storage, sizeof(parsed->storage), "%s", command);
-  parsed->fallbackArgv[0] = parsed->storage;
-  parsed->fallbackArgv[1] = NULL;
+  char *out = parsed->storage;
   parsed->argv = parsed->fallbackArgv;
-  parsed->argc = 1;
-  return true;
+  while (*command) {
+    if (parsed->argc >= PANEL_ARG_MAX)
+      return false;
+    parsed->argv[parsed->argc++] = out;
+    char quote = 0;
+    while (*command && (quote || !isspace((unsigned char)*command))) {
+      char ch = *command++;
+      if (ch == quote) {
+        quote = 0;
+      } else if (!quote && (ch == '\'' || ch == '"')) {
+        quote = ch;
+      } else if (ch == '\\' && quote != '\'') {
+        if (!*command)
+          return false;
+        if (quote && !strchr("\"\\$`\n", *command))
+          *out++ = ch;
+        *out++ = *command++;
+      } else {
+        *out++ = ch;
+      }
+    }
+    if (quote)
+      return false;
+    *out++ = '\0';
+    while (isspace((unsigned char)*command))
+      command++;
+  }
+  return parsed->argc > 0 && parsed->argv[0][0];
 #endif
 }
 
@@ -341,7 +366,18 @@ static const char *terminalSeparator(const char *executable) {
   return "-e";
 }
 
-int appLaunchTerminal(const PanelConfig *config, char *const command[]) {
+static int launchProcess(char *const argv[], pid_t *child) {
+  if (!child)
+    return spawnDetached(argv);
+  pid_t pid = spawnTracked(argv);
+  if (pid <= 0)
+    return -1;
+  *child = pid;
+  return 0;
+}
+
+static int
+launchTerminal(const PanelConfig *config, char *const command[], pid_t *child) {
   ParsedCommand configured = {0};
   const char *terminal = NULL;
   bool parsed = false;
@@ -375,10 +411,14 @@ int appLaunchTerminal(const PanelConfig *config, char *const command[]) {
   for (size_t i = 0; command[i] && used + 1 < CAPACITY; i++)
     argv[used++] = command[i];
   argv[used] = NULL;
-  int result = spawnDetached(argv);
+  int result = launchProcess(argv, child);
   if (parsed)
     freeCommand(&configured);
   return result;
+}
+
+int appLaunchTerminal(const PanelConfig *config, char *const command[]) {
+  return launchTerminal(config, command, NULL);
 }
 
 bool appSpecAvailable(const PanelConfig *config, const char *spec) {
@@ -398,6 +438,12 @@ bool appSpecAvailable(const PanelConfig *config, const char *spec) {
 }
 
 int appLaunchSpec(const PanelConfig *config, const char *spec) {
+  return appLaunchSpecTracked(config, spec, NULL);
+}
+
+int appLaunchSpecTracked(const PanelConfig *config,
+                         const char *spec,
+                         pid_t *child) {
   const char *desktopId = desktopIdFromSpec(spec);
   if (desktopId)
     return launchDesktop(desktopId);
@@ -408,8 +454,8 @@ int appLaunchSpec(const PanelConfig *config, const char *spec) {
     freeCommand(&parsed);
     return -1;
   }
-  int result = terminal ? appLaunchTerminal(config, parsed.argv)
-                        : spawnDetached(parsed.argv);
+  int result = terminal ? launchTerminal(config, parsed.argv, child)
+                        : launchProcess(parsed.argv, child);
   freeCommand(&parsed);
   return result;
 }
