@@ -283,7 +283,8 @@ module_padding_x=10
 color_timer_bg=#282A36
 underline=0
 workspace_underline=2
-color_workspace_underline=#45F5E0
+color_workspace_occupied_underline=#80F4FF
+color_workspace_empty_underline=none
 ```
 
 Dimensions are in pixels. Allow room for the font and both vertical margins.
@@ -291,8 +292,9 @@ Transparency requires a 32-bit ARGB visual and an X11 compositor. Otherwise
 the panel uses `color_panel_bg`. The tray stays opaque.
 
 Use `color_<module>_bg` to override `color_bg` for individual modules, e.g.
-`color_system_bg` for CPU information. The last three settings above keep
-an underline on workspaces only. See [USAGE.md](USAGE.md) for all module names.
+`color_system_bg` for CPU information. In this example, occupied workspaces
+have a cyan underline and empty workspaces have no underline. See
+[USAGE.md](USAGE.md) for all module names.
 
 ### Application roles
 

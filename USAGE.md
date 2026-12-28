@@ -798,21 +798,28 @@ Mit `color_<modul>_bg` setzt du den Hintergrund im Format `#RRGGBB` (Standard
 `tray` und `power`. `color_power` färbt das Ein/Aus-Symbol. Die Arbeitsflächen
 behalten ihre eigenen Zustandsfarben.
 
-### Unterstreichung der Arbeitsflächen (0.15.0)
+### Unterstreichung der Arbeitsflächen
 
 ```ini
 underline=0
 workspace_underline=2
-color_workspace_underline=#45F5E0
+color_workspace_occupied_underline=#80F4FF
+color_workspace_empty_underline=none
 ```
 
 `workspace_underline` steuert die Dicke in Pixeln (0 bis 32). Null schaltet
 die Linie aus. Seit 0.15.1 begrenzt die Leiste die Stärke auf ein Achtel
 der Höhe zwischen den vertikalen Rändern, abgerundet auf ganze Pixel.
 Bei 2 bis 7 Pixeln verfügbarer Höhe ist maximal ein Pixel möglich.
-Symbole werden über der Linie gezeichnet. Ohne explizite Einstellungen übernehmen die Arbeitsflächen
-die Stärke von `underline` und die Farbe von `color_network`. Die Optionen
-gelten für bspwm und EWMH.
+Symbole werden über der Linie gezeichnet. Fehlt `workspace_underline`, gilt
+die Stärke von `underline`. Seit 0.16.0 gilt
+`color_workspace_occupied_underline` für belegte Arbeitsflächen und
+`color_workspace_empty_underline` für leere Arbeitsflächen. Der Fokus hat
+keinen Einfluss auf die Unterstreichung.
+Jede Option akzeptiert eine Farbe im Format `#RRGGBB` oder `none`.
+Fehlt die Einstellung für einen Zustand, gilt `color_workspace_underline`
+und ohne diese Einstellung `color_network`. Die Optionen gelten für bspwm
+und EWMH.
 
 ### Abmeldungen und Diagnose (0.15.1)
 

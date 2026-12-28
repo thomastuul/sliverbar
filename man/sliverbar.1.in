@@ -138,9 +138,8 @@ Override color_bg for a module, for example color_timer_bg or color_tray_bg.
 The timer uses color_clock when idle and color_warning for its icon and
 minutes when set, running or paused.
 .TP
-.B workspace_underline, color_workspace_underline
-Set workspace underline thickness in pixels (zero disables it) and color.
-Defaults are underline and color_network respectively.
+.B workspace_underline
+Set workspace underline thickness in pixels. Zero disables all workspace underlines.
 .TP
 .B language
 .BR auto ,
@@ -247,7 +246,12 @@ Include logout in power_confirm for a confirmation prompt. Automatic mode exclud
 Workspace underline thickness in pixels (0 to 32), capped at one eighth of the usable module height (at least one pixel if two or more are available). Zero disables it. Defaults to underline.
 .TP
 .B color_workspace_underline
-Workspace underline color in #RRGGBB format. Defaults to color_network.
+Fallback underline color for any workspace state without an explicit setting.
+Accepts #RRGGBB or none. Defaults to color_network.
+.TP
+.B color_workspace_occupied_underline, color_workspace_empty_underline
+Underline settings for occupied and empty workspaces, respectively.
+Each setting accepts #RRGGBB or none and applies regardless of focus.
 .SS Read-only agenda
 .TP
 .B agenda_provider
