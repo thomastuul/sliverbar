@@ -29,6 +29,23 @@ repository scripts:
   ./scripts/package-build.sh` for tag builds and publishes the generated
   package files.
 
+## Release notes
+
+The release workflow uses the full annotated tag message as the GitHub release
+description, including Markdown headings and lists. Git signatures are omitted.
+Lightweight tags and blank annotations supply no description.
+
+Prepare the notes in a Markdown file outside the repository. After validation,
+create and push a tag matching `VERSION` from the intended release commit.
+
+```bash
+tag="v$(cat VERSION)"
+git tag -a "$tag" --cleanup=verbatim -F /path/to/release-notes.md
+git push origin "refs/tags/$tag"
+```
+
+Use `--cleanup=verbatim` to preserve Markdown lines beginning with `#`.
+
 ## Security review
 
 Before producing a distributable package, perform a restricted, read-only

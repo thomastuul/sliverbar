@@ -22,6 +22,7 @@ jobs:
     steps:
       - uses: actions/checkout@v6
         with:
+          fetch-depth: 0
           persist-credentials: false
 
       - name: Verify tag version
@@ -30,6 +31,23 @@ jobs:
           version=$(cat VERSION)
           tag=${GITHUB_REF_NAME#v}
           test "$tag" = "$version"
+
+      - name: Read release notes from the annotated tag
+        id: notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          object_type=$(git cat-file -t "$GITHUB_REF")
+          if [[ "$object_type" == tag ]]; then
+            notes="$RUNNER_TEMP/release-notes.md"
+            # Preserve the Markdown verbatim, excluding any Git signature.
+            message=$(git for-each-ref --format='%(contents)' "$GITHUB_REF")
+            signature=$(git for-each-ref --format='%(contents:signature)' "$GITHUB_REF")
+            printf '%s\n' "${message%"$signature"}" > "$notes"
+            if grep -q '[^[:space:]]' "$notes"; then
+              echo "path=$notes" >> "$GITHUB_OUTPUT"
+            fi
+          fi
 
       - name: Build Debian and RPM packages
         run: ./scripts/package-build.sh
@@ -53,6 +71,7 @@ jobs:
         with:
           tag_name: ${{ github.ref_name }}
           name: sliverbar ${{ github.ref_name }}
+          body_path: ${{ steps.notes.outputs.path }}
           files: |
             build/package/*.deb
             build/package/*.rpm
