@@ -17,6 +17,7 @@ NativePanel *nativePanelCreate(xcb_connection_t *connection,
                                char *error,
                                size_t errorSize);
 void nativePanelDestroy(NativePanel *panel);
+void nativePanelTick(NativePanel *panel);
 int nativePanelDraw(NativePanel *panel, const PanelState *state);
 void nativePanelBounds(
     const NativePanel *panel, int *x, int *y, int *width, int *height);

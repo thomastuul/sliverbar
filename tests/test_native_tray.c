@@ -160,7 +160,10 @@ int main(void) {
   propertyChanged(tray, icons[0], xembedInfo);
   nativeTrayLayout(tray, 100);
   CHECK(nativeTrayWidth(tray) == 0);
-  checkWindow(manager, host, 100, 1, true);
+  checkWindow(manager, host, 100, 1, false);
+  nativeTraySetVisible(tray, false);
+  nativeTraySetVisible(tray, true);
+  checkWindow(manager, host, 100, 1, false);
   setMapped(client, icons[2], xembedInfo, true);
   propertyChanged(tray, icons[2], xembedInfo);
   nativeTrayLayout(tray, 100);
@@ -178,6 +181,49 @@ int main(void) {
   checkWindow(manager, icons[2], 0, 28, true);
   CHECK(nativeTrayIconCount(tray) == 3);
 
+  // The last visible client disappears while two hidden clients remain.
+  xcb_destroy_notify_event_t gone = {0};
+  gone.response_type = XCB_DESTROY_NOTIFY;
+  gone.window = icons[2];
+  xcb_destroy_window(client, icons[2]);
+  syncConnection(client);
+  CHECK(nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&gone));
+  checkWindow(manager, host, 100, 1, false);
+  nativeTrayDestroy(tray);
+  syncConnection(manager);
+
+  // A client starts listening after the initial MANAGER announcement.
+  tray = nativeTrayCreate(manager, screen, screen->root, 30, "#191A21");
+  CHECK(tray && nativeTrayAcquire(tray));
+  uint32_t mask = XCB_EVENT_MASK_STRUCTURE_NOTIFY;
+  xcb_change_window_attributes(client, screen->root, XCB_CW_EVENT_MASK, &mask);
+  syncConnection(client);
+  for (int tick = 0; tick < 6; tick++)
+    nativeTrayRetryAnnouncement(tray);
+  syncConnection(manager);
+  syncConnection(client);
+  unsigned announcements = 0;
+  xcb_atom_t managerAtom = atom(client, "MANAGER");
+  xcb_generic_event_t *event;
+  while ((event = xcb_poll_for_event(client))) {
+    if ((event->response_type & 0x7fU) == XCB_CLIENT_MESSAGE) {
+      xcb_client_message_event_t *msg = (xcb_client_message_event_t *)event;
+      if (msg->type == managerAtom &&
+          msg->data.data32[1] == atom(client, "_NET_SYSTEM_TRAY_S0"))
+        announcements++;
+    }
+    free(event);
+  }
+  CHECK(announcements == 2);
+  xcb_client_message_event_t dock = {0};
+  dock.response_type = XCB_CLIENT_MESSAGE;
+  dock.type = nativeTrayOpcode(tray);
+  dock.format = 32;
+  dock.data.data32[2] = icons[0];
+  setMapped(client, icons[0], xembedInfo, true);
+  CHECK(nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&dock));
+  CHECK(!nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&dock));
+  CHECK(nativeTrayIconCount(tray) == 1 && nativeTrayWidth(tray) == 28);
   nativeTrayDestroy(tray);
   syncConnection(manager);
   xcb_disconnect(client);

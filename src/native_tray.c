@@ -34,11 +34,12 @@ struct NativeTray {
   int panelHeight;
   int iconHeight;
   int gap;
-  int layoutX;
+  int layoutX, layoutY;
   int layoutRight;
   bool available;
   bool ownsSelection;
   bool visible;
+  unsigned retryTicks;
   TrayIcon icons[MAX_TRAY_ICONS];
   size_t iconCount;
 };
@@ -177,6 +178,8 @@ static void discardIcon(NativeTray *tray,
 }
 
 static bool dockIcon(NativeTray *tray, xcb_window_t window) {
+  if (getenv("SLIVERBAR_DEBUG"))
+    logMessage("DEBUG", "tray request %u", window);
   if (!tray->ownsSelection || window == XCB_WINDOW_NONE ||
       hasIcon(tray, window) || tray->iconCount >= MAX_TRAY_ICONS)
     return false;
@@ -247,6 +250,8 @@ static bool removeIcon(NativeTray *tray, xcb_window_t window, bool reparent) {
             &tray->icons[i + 1],
             (tray->iconCount - i - 1) * sizeof(tray->icons[0]));
     tray->iconCount--;
+    if (!nativeTrayWidth(tray))
+      nativeTrayLayout(tray, tray->layoutX);
     xcb_flush(tray->connection);
     return true;
   }
@@ -338,11 +343,56 @@ NativeTray *nativeTrayCreate(xcb_connection_t *connection,
   return tray;
 }
 
+static void announceTray(NativeTray *tray) {
+  xcb_client_message_event_t manager = {0};
+  manager.response_type = XCB_CLIENT_MESSAGE;
+  manager.format = 32;
+  manager.window = tray->screen->root;
+  manager.type = tray->manager;
+  manager.data.data32[0] = XCB_CURRENT_TIME;
+  manager.data.data32[1] = tray->selection;
+  manager.data.data32[2] = tray->hostWindow;
+  xcb_send_event(tray->connection,
+                 0,
+                 tray->screen->root,
+                 XCB_EVENT_MASK_STRUCTURE_NOTIFY,
+                 (const char *)&manager);
+  xcb_flush(tray->connection);
+}
+
+// Some XEmbed clients miss MANAGER while releasing the previous host.
+// Repeat twice without reclaiming the selection or duplicating docked icons.
+void nativeTrayRetryAnnouncement(NativeTray *tray) {
+  if (!tray || !tray->ownsSelection || !tray->retryTicks)
+    return;
+  tray->retryTicks--;
+  if (tray->retryTicks == 1)
+    return;
+  xcb_get_selection_owner_reply_t *owner = xcb_get_selection_owner_reply(
+      tray->connection,
+      xcb_get_selection_owner(tray->connection, tray->selection),
+      NULL);
+  if (owner && owner->owner == tray->hostWindow)
+    announceTray(tray);
+  free(owner);
+}
+
 bool nativeTrayAcquire(NativeTray *tray) {
   if (!tray || !tray->available)
     return false;
   if (tray->ownsSelection)
     return true;
+  // Another manager may have appeared during the startup grace period.
+  xcb_get_selection_owner_reply_t *current = xcb_get_selection_owner_reply(
+      tray->connection,
+      xcb_get_selection_owner(tray->connection, tray->selection),
+      NULL);
+  bool vacant = current && current->owner == XCB_NONE;
+  free(current);
+  if (!vacant) {
+    tray->available = false;
+    return false;
+  }
   uint32_t orientation = 0;
   xcb_change_property(
       tray->connection,
@@ -374,20 +424,8 @@ bool nativeTrayAcquire(NativeTray *tray) {
   free(owner);
   if (!tray->ownsSelection)
     return false;
-  xcb_client_message_event_t manager = {0};
-  manager.response_type = XCB_CLIENT_MESSAGE;
-  manager.format = 32;
-  manager.window = tray->screen->root;
-  manager.type = tray->manager;
-  manager.data.data32[0] = XCB_CURRENT_TIME;
-  manager.data.data32[1] = tray->selection;
-  manager.data.data32[2] = tray->hostWindow;
-  xcb_send_event(tray->connection,
-                 0,
-                 tray->screen->root,
-                 XCB_EVENT_MASK_STRUCTURE_NOTIFY,
-                 (const char *)&manager);
-  xcb_flush(tray->connection);
+  tray->retryTicks = 3;
+  announceTray(tray);
   return true;
 }
 
@@ -461,6 +499,7 @@ bool nativeTrayHandleEvent(NativeTray *tray, const xcb_generic_event_t *event) {
       while (tray->iconCount)
         removeIcon(tray, tray->icons[tray->iconCount - 1].window, true);
       tray->ownsSelection = false;
+      tray->available = false;
       logMessage("ERROR", "native system tray selection was lost");
       return true;
     }
@@ -482,6 +521,9 @@ bool nativeTrayRefresh(NativeTray *tray) {
   return changed;
 }
 
+void nativeTraySetY(NativeTray *tray, int y) {
+  tray->layoutY = y;
+}
 void nativeTrayLayout(NativeTray *tray, int x) {
   if (!tray || !tray->available)
     return;
@@ -489,7 +531,7 @@ void nativeTrayLayout(NativeTray *tray, int x) {
   int width = nativeTrayWidth(tray);
   tray->layoutRight = x + width;
   uint32_t hostValues[] = {(uint32_t)x,
-                           0,
+                           (uint32_t)tray->layoutY,
                            (uint32_t)(width > 0 ? width : 1),
                            (uint32_t)tray->panelHeight,
                            0};
@@ -499,8 +541,10 @@ void nativeTrayLayout(NativeTray *tray, int x) {
                            XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT |
                            XCB_CONFIG_WINDOW_BORDER_WIDTH,
                        hostValues);
-  if (tray->visible)
+  if (tray->visible && width > 0)
     xcb_map_window(tray->connection, tray->hostWindow);
+  else
+    xcb_unmap_window(tray->connection, tray->hostWindow);
   int cursor = 0;
   for (size_t remaining = tray->iconCount; remaining > 0; remaining--) {
     TrayIcon *icon = &tray->icons[remaining - 1];
@@ -545,7 +589,7 @@ void nativeTraySetVisible(NativeTray *tray, bool visible) {
   if (!tray || tray->visible == visible)
     return;
   tray->visible = visible;
-  if (visible)
+  if (visible && nativeTrayWidth(tray) > 0)
     xcb_map_window(tray->connection, tray->hostWindow);
   else
     xcb_unmap_window(tray->connection, tray->hostWindow);

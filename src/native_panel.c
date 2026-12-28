@@ -25,11 +25,13 @@ typedef struct {
   char foreground[16];
   char background[16];
   char underlineColor[16];
-  bool underline;
+  unsigned group;
+  int underline;
 } DrawStyle;
 
 typedef struct {
   Alignment align;
+  int gap;
   int offset;
   int width;
   bool ellipsized;
@@ -40,6 +42,7 @@ typedef struct {
 } Segment;
 
 typedef struct {
+  int moduleX, moduleWidth;
   int x0;
   int x1;
   uint8_t button;
@@ -72,6 +75,10 @@ struct NativePanel {
   int randrEventBase;
 #endif
   bool mapped;
+  xcb_atom_t compositorSelection;
+  bool composited;
+  bool trayHadWidth;
+  unsigned trayDelay;
   ActionRegion regions[MAX_REGIONS];
   size_t regionCount;
   char lastMarkup[32768];
@@ -162,12 +169,17 @@ static xcb_atom_t internAtom(xcb_connection_t *connection, const char *name) {
   return result;
 }
 
-static xcb_visualtype_t *findVisual(xcb_screen_t *screen) {
+static xcb_visualtype_t *findVisual(xcb_screen_t *screen, bool alpha) {
   xcb_depth_iterator_t depths = xcb_screen_allowed_depths_iterator(screen);
   for (; depths.rem; xcb_depth_next(&depths)) {
     xcb_visualtype_iterator_t visuals = xcb_depth_visuals_iterator(depths.data);
     for (; visuals.rem; xcb_visualtype_next(&visuals))
-      if (visuals.data->visual_id == screen->root_visual)
+      if (alpha ? (depths.data->depth == 32 &&
+                   visuals.data->_class == XCB_VISUAL_CLASS_TRUE_COLOR &&
+                   visuals.data->red_mask == 0xff0000 &&
+                   visuals.data->green_mask == 0xff00 &&
+                   visuals.data->blue_mask == 0xff)
+                : visuals.data->visual_id == screen->root_visual)
         return visuals.data;
   }
   return NULL;
@@ -175,7 +187,9 @@ static xcb_visualtype_t *findVisual(xcb_screen_t *screen) {
 
 static int createBackBuffer(NativePanel *panel) {
   cairo_surface_t *surface = cairo_image_surface_create(
-      CAIRO_FORMAT_RGB24, panel->width, panel->config.height);
+      panel->config.panelTransparent ? CAIRO_FORMAT_ARGB32 : CAIRO_FORMAT_RGB24,
+      panel->width,
+      panel->config.height);
   cairo_t *cairo = cairo_create(surface);
   if (cairo_surface_status(surface) != CAIRO_STATUS_SUCCESS ||
       cairo_status(cairo) != CAIRO_STATUS_SUCCESS) {
@@ -316,7 +330,12 @@ NativePanel *nativePanelCreate(xcb_connection_t *connection,
                                const PanelConfig *config,
                                char *error,
                                size_t errorSize) {
-  xcb_visualtype_t *visual = findVisual(screen);
+  bool alpha = config->panelTransparent;
+  xcb_visualtype_t *visual = findVisual(screen, alpha);
+  if (!visual && alpha) {
+    alpha = false;
+    visual = findVisual(screen, false);
+  }
   if (!visual) {
     snprintf(error, errorSize, "cannot find the root X11 visual");
     return NULL;
@@ -329,18 +348,47 @@ NativePanel *nativePanelCreate(xcb_connection_t *connection,
   panel->connection = connection;
   panel->screen = screen;
   panel->config = *config;
+  // Let XEmbed clients process the previous manager's destruction before
+  // publishing a new owner. The panel itself is visible immediately.
+  panel->trayDelay = 2;
+  panel->config.panelTransparent = alpha;
+  if (alpha) {
+    xcb_screen_iterator_t screens =
+        xcb_setup_roots_iterator(xcb_get_setup(connection));
+    unsigned index = 0;
+    while (screens.rem && screens.data->root != screen->root) {
+      xcb_screen_next(&screens);
+      index++;
+    }
+    char name[64];
+    snprintf(name, sizeof(name), "_NET_WM_CM_S%u", index);
+    panel->compositorSelection = internAtom(connection, name);
+  }
+  if (2 * panel->config.moduleMarginY >= config->height)
+    panel->config.moduleMarginY = 0;
   resolveMonitorBounds(panel);
 #ifdef HAVE_XCB_RANDR
   subscribeRandr(panel);
 #endif
   panel->window = xcb_generate_id(connection);
   uint32_t values[] = {
-      screen->black_pixel,
+      0,
+      0,
       XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS |
           XCB_EVENT_MASK_STRUCTURE_NOTIFY,
   };
+  xcb_colormap_t map = screen->default_colormap;
+  if (alpha) {
+    map = xcb_generate_id(connection);
+    xcb_create_colormap(connection,
+                        XCB_COLORMAP_ALLOC_NONE,
+                        map,
+                        screen->root,
+                        visual->visual_id);
+  }
+  uint32_t attrs[] = {values[0], values[1], values[2], map};
   xcb_create_window(connection,
-                    screen->root_depth,
+                    alpha ? 32 : screen->root_depth,
                     panel->window,
                     screen->root,
                     (int16_t)panel->x,
@@ -349,12 +397,19 @@ NativePanel *nativePanelCreate(xcb_connection_t *connection,
                     (uint16_t)config->height,
                     0,
                     XCB_WINDOW_CLASS_INPUT_OUTPUT,
-                    screen->root_visual,
-                    XCB_CW_BACK_PIXEL | XCB_CW_EVENT_MASK,
-                    values);
+                    visual->visual_id,
+                    XCB_CW_BACK_PIXEL | XCB_CW_BORDER_PIXEL |
+                        XCB_CW_EVENT_MASK | XCB_CW_COLORMAP,
+                    attrs);
+  if (alpha)
+    xcb_free_colormap(connection, map);
   configureEwmh(panel);
   panel->tray = nativeTrayCreate(
-      connection, screen, panel->window, config->height, config->colorBg);
+      connection,
+      screen,
+      panel->window,
+      config->height - 2 * panel->config.moduleMarginY,
+      config->colorTrayBg[0] ? config->colorTrayBg : config->colorBg);
   if (!panel->tray) {
     snprintf(error, errorSize, "cannot allocate the native system tray");
     nativePanelDestroy(panel);
@@ -426,7 +481,7 @@ static void resetStyle(DrawStyle *style, const PanelConfig *config) {
            sizeof(style->underlineColor),
            "%s",
            config->colorFg);
-  style->underline = false;
+  style->underline = 0;
 }
 
 static void applyCommand(char *command,
@@ -444,20 +499,25 @@ static void applyCommand(char *command,
   else if (!strcmp(command, "r"))
     *align = ALIGN_RIGHT;
   else if (!strcmp(command, "+u"))
-    style->underline = true;
+    style->underline = config->underline;
+  else if (!strcmp(command, "+w"))
+    style->underline = config->workspaceUnderline < 0
+                           ? config->underline
+                           : config->workspaceUnderline;
   else if (!strcmp(command, "-u"))
-    style->underline = false;
+    style->underline = 0;
   else if (command[0] == 'F')
     snprintf(style->foreground,
              sizeof(style->foreground),
              "%.15s",
              command[1] == '-' ? config->colorFg : command + 1);
-  else if (command[0] == 'B')
+  else if (command[0] == 'B') {
+    style->group++;
     snprintf(style->background,
              sizeof(style->background),
              "%.15s",
              command[1] == '-' ? config->colorPanelBg : command + 1);
-  else if (command[0] == 'U')
+  } else if (command[0] == 'U')
     snprintf(style->underlineColor,
              sizeof(style->underlineColor),
              "%.15s",
@@ -500,7 +560,7 @@ copyActions(Segment *item, const ActionEntry *actions, size_t actionCount) {
 
 static size_t
 parseMarkup(NativePanel *panel, const char *markup, Segment *segments) {
-  DrawStyle style;
+  DrawStyle style = {0};
   resetStyle(&style, &panel->config);
   Alignment align = ALIGN_LEFT;
   ActionEntry actions[MAX_ACTION_DEPTH] = {0};
@@ -598,14 +658,19 @@ static int textWidth(NativePanel *panel, const char *text) {
   return width;
 }
 
-static void addRegions(NativePanel *panel, const Segment *item, int x) {
+static void addRegions(NativePanel *panel,
+                       const Segment *item,
+                       int x,
+                       int moduleX,
+                       int moduleWidth) {
   for (uint8_t button = 1; button <= 5; button++) {
     if (!item->actions[button - 1][0])
       continue;
     bool extended = false;
     for (size_t i = panel->regionCount; i > 0; i--) {
       ActionRegion *existing = &panel->regions[i - 1];
-      if (existing->button == button && existing->x1 == x &&
+      if (existing->moduleX == moduleX && existing->button == button &&
+          existing->x1 == x &&
           !strcmp(existing->command, item->actions[button - 1])) {
         existing->x1 += item->width;
         extended = true;
@@ -615,6 +680,8 @@ static void addRegions(NativePanel *panel, const Segment *item, int x) {
     if (extended || panel->regionCount >= MAX_REGIONS)
       continue;
     ActionRegion *region = &panel->regions[panel->regionCount++];
+    region->moduleX = moduleX;
+    region->moduleWidth = moduleWidth;
     region->x0 = x;
     region->x1 = x + item->width;
     region->button = button;
@@ -626,10 +693,23 @@ static void addRegions(NativePanel *panel, const Segment *item, int x) {
 }
 
 static void
-drawSegmentBackground(NativePanel *panel, const Segment *item, int x) {
-  setColor(panel->cairo, item->style.background, panel->config.colorPanelBg);
-  cairo_rectangle(panel->cairo, x, 0, item->width, panel->config.height);
-  cairo_fill(panel->cairo);
+modulePath(cairo_t *cr, int x, int y, int width, int height, int radius) {
+  double r = radius;
+  if (r > width / 2.0)
+    r = width / 2.0;
+  if (r > height / 2.0)
+    r = height / 2.0;
+  if (r <= 0) {
+    cairo_rectangle(cr, x, y, width, height);
+    return;
+  }
+  const double Q = 1.5707963267948966;
+  cairo_new_sub_path(cr);
+  cairo_arc(cr, x + width - r, y + r, r, -Q, 0);
+  cairo_arc(cr, x + width - r, y + height - r, r, 0, Q);
+  cairo_arc(cr, x + r, y + height - r, r, Q, 2 * Q);
+  cairo_arc(cr, x + r, y + r, r, 2 * Q, 3 * Q);
+  cairo_close_path(cr);
 }
 
 static void drawSegmentContent(NativePanel *panel, const Segment *item, int x) {
@@ -643,18 +723,25 @@ static void drawSegmentContent(NativePanel *panel, const Segment *item, int x) {
   }
   int textHeight = 0;
   pango_layout_get_pixel_size(panel->layout, NULL, &textHeight);
-  setColor(panel->cairo, item->style.foreground, panel->config.colorFg);
-  cairo_move_to(panel->cairo, x, (panel->config.height - textHeight) / 2.0);
-  pango_cairo_show_layout(panel->cairo, panel->layout);
-  if (item->style.underline && panel->config.underline > 0) {
+  // Limit the line to the lower eighth of the usable block. Paint glyphs last.
+  int innerHeight = panel->config.height - 2 * panel->config.moduleMarginY;
+  int limit = innerHeight / 8;
+  if (limit == 0 && innerHeight > 1)
+    limit = 1;
+  int thickness = item->style.underline < limit ? item->style.underline : limit;
+  if (thickness > 0) {
     setColor(panel->cairo, item->style.underlineColor, panel->config.colorFg);
     cairo_rectangle(panel->cairo,
                     x,
-                    panel->config.height - panel->config.underline,
+                    panel->config.height - panel->config.moduleMarginY -
+                        thickness,
                     item->width,
-                    panel->config.underline);
+                    thickness);
     cairo_fill(panel->cairo);
   }
+  setColor(panel->cairo, item->style.foreground, panel->config.colorFg);
+  cairo_move_to(panel->cairo, x, (panel->config.height - textHeight) / 2.0);
+  pango_cairo_show_layout(panel->cairo, panel->layout);
   if (item->ellipsized) {
     pango_layout_set_width(panel->layout, -1);
     pango_layout_set_ellipsize(panel->layout, PANGO_ELLIPSIZE_NONE);
@@ -694,11 +781,15 @@ static int constrainCenterSegments(Segment *segments,
 static int drawMarkup(NativePanel *panel, const char *markup) {
   Segment segments[MAX_SEGMENTS] = {0};
   size_t count = parseMarkup(panel, markup, segments);
-  int widths[3] = {0};
+  int margin = panel->config.panelMarginX;
+  int widths[3] = {margin, 0, margin};
   for (size_t i = 0; i < count; i++) {
     if (!segments[i].offset)
       segments[i].width = textWidth(panel, segments[i].text);
-    widths[segments[i].align] += segments[i].width;
+    if (i && segments[i - 1].align == segments[i].align &&
+        segments[i - 1].style.group != segments[i].style.group)
+      segments[i].gap = panel->config.moduleGap;
+    widths[segments[i].align] += segments[i].width + segments[i].gap;
   }
   int centerLeft = widths[ALIGN_LEFT] + ALIGNMENT_GAP;
   int centerRight = panel->width - widths[ALIGN_RIGHT] - ALIGNMENT_GAP;
@@ -710,24 +801,59 @@ static int drawMarkup(NativePanel *panel, const char *markup) {
     centerPosition = centerLeft;
   if (centerPosition + widths[ALIGN_CENTER] > centerRight)
     centerPosition = centerRight - widths[ALIGN_CENTER];
-  int positions[3] = {0, centerPosition, panel->width - widths[ALIGN_RIGHT]};
-  setColor(panel->cairo, panel->config.colorPanelBg, "#000000");
-  cairo_paint(panel->cairo);
-  panel->regionCount = 0;
-  int segmentX[MAX_SEGMENTS] = {0};
-  for (size_t i = 0; i < count; i++) {
-    int *x = &positions[segments[i].align];
-    segmentX[i] = *x;
-    drawSegmentBackground(panel, &segments[i], *x);
-    if (segments[i].align == ALIGN_RIGHT && segments[i].tray &&
-        moduleModeActive(panel->config.moduleTray,
-                         nativeTrayAvailable(panel->tray)))
-      nativeTrayLayout(panel->tray, *x + 4);
-    *x += segments[i].width;
+  int positions[3] = {
+      margin, centerPosition, panel->width - widths[ALIGN_RIGHT]};
+  const PanelConfig *cfg = &panel->config;
+  int y = cfg->moduleMarginY, h = cfg->height - 2 * y;
+  if (panel->composited) {
+    cairo_set_operator(panel->cairo, CAIRO_OPERATOR_CLEAR);
+    cairo_paint(panel->cairo);
+    cairo_set_operator(panel->cairo, CAIRO_OPERATOR_OVER);
+  } else {
+    setColor(panel->cairo, cfg->colorPanelBg, "#000000");
+    cairo_paint(panel->cairo);
   }
-  for (size_t i = 0; i < count; i++) {
-    drawSegmentContent(panel, &segments[i], segmentX[i]);
-    addRegions(panel, &segments[i], segmentX[i]);
+  panel->regionCount = 0;
+  // A background command starts one module, including its internal offsets.
+  for (size_t i = 0; i < count;) {
+    size_t end = i + 1;
+    int width = segments[i].width;
+    while (end < count && segments[end].align == segments[i].align &&
+           segments[end].style.group == segments[i].style.group)
+      width += segments[end++].width;
+    int *x = &positions[segments[i].align];
+    *x += segments[i].gap;
+    if (width > 0) {
+      cairo_save(panel->cairo);
+      int moduleX = *x;
+      modulePath(panel->cairo, *x, y, width, h, cfg->moduleRadius);
+      setColor(panel->cairo, segments[i].style.background, cfg->colorPanelBg);
+      cairo_fill_preserve(panel->cairo);
+      if (cfg->moduleRadius || y)
+        cairo_clip(panel->cairo);
+      else
+        cairo_new_path(panel->cairo);
+      for (size_t j = i; j < end; j++) {
+        Segment *item = &segments[j];
+        if (item->tray && moduleModeActive(cfg->moduleTray,
+                                           nativeTrayAvailable(panel->tray))) {
+          nativeTraySetY(panel->tray, panel->y + y);
+          nativeTrayLayout(panel->tray,
+                           panel->x + *x +
+                               (cfg->moduleRadius ? cfg->moduleRadius : 4));
+        }
+        drawSegmentContent(panel, item, *x);
+        addRegions(panel, item, *x, moduleX, width);
+        *x += item->width;
+      }
+      cairo_restore(panel->cairo);
+    }
+    i = end;
+  }
+  // Mapping clears the X11 window. Present the first frame after that clear.
+  if (!panel->mapped) {
+    xcb_map_window(panel->connection, panel->window);
+    panel->mapped = true;
   }
   cairo_surface_flush(panel->backSurface);
   cairo_set_source_surface(panel->presentCairo, panel->backSurface, 0, 0);
@@ -741,7 +867,38 @@ static int drawMarkup(NativePanel *panel, const char *markup) {
              : -1;
 }
 
+// Keep the ARGB visual when the compositor stops so it can return in place.
+static void updateCompositor(NativePanel *panel) {
+  if (!panel->compositorSelection)
+    return;
+  xcb_get_selection_owner_reply_t *owner = xcb_get_selection_owner_reply(
+      panel->connection,
+      xcb_get_selection_owner(panel->connection, panel->compositorSelection),
+      NULL);
+  bool active = owner && owner->owner != XCB_WINDOW_NONE;
+  free(owner);
+  if (active != panel->composited) {
+    panel->composited = active;
+    panel->repaintRequested = true;
+  }
+}
+
+void nativePanelTick(NativePanel *panel) {
+  updateCompositor(panel);
+  if (!panel->mapped)
+    return;
+  if (panel->trayDelay) {
+    if (--panel->trayDelay == 0 &&
+        moduleModeActive(panel->config.moduleTray,
+                         nativeTrayAvailable(panel->tray)))
+      nativeTrayAcquire(panel->tray);
+  } else
+    nativeTrayRetryAnnouncement(panel->tray);
+}
+
 int nativePanelDraw(NativePanel *panel, const PanelState *state) {
+  if (!panel->mapped)
+    updateCompositor(panel);
   PanelState rendered = *state;
   char markup[sizeof(panel->lastMarkup)];
   if (moduleModeActive(panel->config.moduleTray,
@@ -753,8 +910,18 @@ int nativePanelDraw(NativePanel *panel, const PanelState *state) {
              sizeof(rendered.tray),
              "%%{F%s}%%{B%s}%%{t}%%{O%d}%%{t-}%%{B-}%%{F-}",
              panel->config.colorFg,
-             panel->config.colorBg,
-             width + 4);
+             panel->config.colorTrayBg[0] ? panel->config.colorTrayBg
+                                          : panel->config.colorBg,
+             width + (panel->config.moduleRadius
+                          ? panel->config.moduleRadius * 2
+                          : 4));
+    if (!width) {
+      if (panel->trayHadWidth || !panel->mapped)
+        nativeTrayLayout(panel->tray,
+                         panel->x + panel->width - panel->config.panelMarginX);
+      rendered.tray[0] = 0;
+    }
+    panel->trayHadWidth = width > 0;
   }
   renderPanel(&rendered, markup, sizeof(markup));
   if (!panel->repaintRequested && !strcmp(markup, panel->lastMarkup))
@@ -763,14 +930,6 @@ int nativePanelDraw(NativePanel *panel, const PanelState *state) {
   int result = drawMarkup(panel, markup);
   if (!result)
     panel->repaintRequested = false;
-  if (!result && moduleModeActive(panel->config.moduleTray,
-                                  nativeTrayAvailable(panel->tray)))
-    nativeTrayAcquire(panel->tray);
-  if (!result && !panel->mapped) {
-    xcb_map_window(panel->connection, panel->window);
-    xcb_flush(panel->connection);
-    panel->mapped = true;
-  }
   return result;
 }
 
@@ -831,12 +990,28 @@ bool nativePanelHandleEvent(NativePanel *panel,
     return false;
   const xcb_button_press_event_t *button =
       (const xcb_button_press_event_t *)event;
-  if (button->event != panel->window)
+  if (button->event != panel->window ||
+      button->event_y < panel->config.moduleMarginY ||
+      button->event_y >= panel->config.height - panel->config.moduleMarginY)
     return false;
   for (size_t i = panel->regionCount; i > 0; i--) {
     const ActionRegion *region = &panel->regions[i - 1];
     if (region->button == button->detail && button->event_x >= region->x0 &&
         button->event_x < region->x1) {
+      if (panel->config.moduleRadius) {
+        int y = panel->config.moduleMarginY;
+        modulePath(panel->cairo,
+                   region->moduleX,
+                   y,
+                   region->moduleWidth,
+                   panel->config.height - 2 * y,
+                   panel->config.moduleRadius);
+        bool inside = cairo_in_fill(
+            panel->cairo, button->event_x + 0.5, button->event_y + 0.5);
+        cairo_new_path(panel->cairo);
+        if (!inside)
+          continue;
+      }
       snprintf(action, actionSize, "%s", region->command);
       return true;
     }

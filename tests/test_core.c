@@ -241,6 +241,8 @@ int main(int argc, char **argv) {
   CHECK(powerActionAllowed(cfg.powerActions, "hibernate"));
   CHECK(!powerActionAllowed(cfg.powerActions, "invalid"));
   CHECK(!powerActionAllowed(cfg.powerConfirm, "lock"));
+  CHECK(!powerActionAllowed(cfg.powerActions, "logout"));
+  CHECK(powerActionAllowed(cfg.powerConfirm, "logout"));
   CHECK(powerActionRetryDelay(0) == 0);
   CHECK(powerActionRetryDelay(1) == 1);
   CHECK(powerActionRetryDelay(2) == 2);
@@ -314,6 +316,7 @@ int main(int argc, char **argv) {
       volume84, 1, "invalid", volumeArgument, sizeof(volumeArgument)));
   snprintf(cfg.language, sizeof(cfg.language), "de");
   CHECK(panelLanguageIsGerman(&cfg));
+  CHECK(!strcmp(powerActionLabel(&cfg, "logout"), "Abmelden"));
   CHECK(strcmp(powerActionLabel(&cfg, "poweroff"), "Ausschalten") == 0);
   snprintf(cfg.language, sizeof(cfg.language), "en");
   CHECK(!panelLanguageIsGerman(&cfg));
@@ -618,7 +621,10 @@ int main(int argc, char **argv) {
   const char TEXT[] =
       "height=31\nblock_padding=9\nvolume_step=4\ncolor_bg=#000000\n"
       "module_cpu=disabled\n"
-      "power_actions=lock,reboot,poweroff\npower_confirm=reboot,poweroff\n"
+      "logout_command=bspc "
+      "quit\nworkspace_underline=3\ncolor_workspace_underline=#ABCDEF\n"
+      "power_actions=lock,logout,reboot,poweroff\npower_confirm=logout,reboot,"
+      "poweroff\n"
       "module_timer=enabled\ntimer_sound=/tmp/timer.oga\n";
   CHECK(write(fd, TEXT, sizeof(TEXT) - 1) == (ssize_t)(sizeof(TEXT) - 1));
   CHECK(close(fd) == 0);
@@ -626,6 +632,11 @@ int main(int argc, char **argv) {
   char error[256];
   CHECK(configLoad(&cfg, path, error, sizeof(error)) == 0);
   CHECK(cfg.height == 31);
+  CHECK(!strcmp(cfg.logoutCommand, "bspc quit"));
+  CHECK(cfg.workspaceUnderline == 3 &&
+        !strcmp(cfg.colorWorkspaceUnderline, "#ABCDEF"));
+  CHECK(powerActionAllowed(cfg.powerActions, "logout"));
+  CHECK(powerActionAllowed(cfg.powerConfirm, "logout"));
   CHECK(cfg.blockPadding == 9);
   CHECK(cfg.volumeStep == 4);
   CHECK(strcmp(cfg.colorBg, "#000000") == 0);
@@ -885,6 +896,59 @@ int main(int argc, char **argv) {
   CHECK(inhibitorSetActive(inhibitor, false) == 0);
   CHECK(!inhibitorActive(inhibitor));
   inhibitorDestroy(inhibitor);
+  // Only the private test directory is on PATH. Never run the host's bspc.
+  PanelConfig logoutConfig;
+  configDefaults(&logoutConfig);
+  strcpy(logoutConfig.powerActions, "logout");
+  PowerAction logoutEntry[1];
+  PowerAction sampleActions[] = {{.id = "logout"}, {.id = "reboot"}};
+  CHECK(!strcmp(powerBackendName(NULL, 0), "unavailable"));
+  CHECK(!strcmp(powerBackendName(sampleActions, 1), "configured"));
+  CHECK(!strcmp(powerBackendName(sampleActions + 1, 1), "logind-dbus"));
+  CHECK(!strcmp(powerBackendName(sampleActions, 2), "mixed"));
+  CHECK(!powerActionList(&logoutConfig, "logout", logoutEntry, 1));
+  char fakeClient[256], logoutMarker[256];
+  snprintf(fakeClient, sizeof(fakeClient), "%s/bspc", inhibitorDirectory);
+  snprintf(
+      logoutMarker, sizeof(logoutMarker), "%s/request", inhibitorDirectory);
+  CHECK(writeAtomic(fakeClient,
+                    "#!/bin/sh\n[ \"$#\" = 1 ] && [ \"$1\" = quit ] && : > "
+                    "\"${0%/*}/request\"\n",
+                    0700) == 0);
+  CHECK(chmod(fakeClient, 0700) == 0);
+  strcpy(logoutConfig.logoutCommand, "bspc quit");
+  CHECK(powerActionList(&logoutConfig, "logout", logoutEntry, 1) == 1);
+  CHECK(!strcmp(logoutEntry[0].id, "logout"));
+  CHECK(access(logoutMarker, F_OK) != 0);
+  pid_t logoutChild = 0;
+  int logoutStatus = 0;
+  CHECK(powerActionExecute(&logoutConfig, "logout", &logoutChild) == 0);
+  CHECK(logoutChild > 0);
+  CHECK(powerActionExecute(&logoutConfig, "logout", &logoutChild) != 0);
+  CHECK(waitpid(logoutChild, &logoutStatus, 0) == logoutChild);
+  CHECK(WIFEXITED(logoutStatus) && WEXITSTATUS(logoutStatus) == 0);
+  logoutChild = 0;
+  CHECK(
+      writeAtomic(fakeClient,
+                  "#!/bin/sh\n[ \"$#\" = 3 ] && [ \"$1\" = 'two words' ] && [ "
+                  "\"$2\" = '' ] && [ \"$3\" = 'a b' ] || exit 9\nexit 42\n",
+                  0700) == 0);
+  CHECK(chmod(fakeClient, 0700) == 0);
+  strcpy(logoutConfig.logoutCommand, "command:bspc 'two words' \"\" a\\ b");
+  CHECK(powerActionExecute(&logoutConfig, "logout", &logoutChild) == 0);
+  CHECK(waitpid(logoutChild, &logoutStatus, 0) == logoutChild);
+  CHECK(WIFEXITED(logoutStatus) && WEXITSTATUS(logoutStatus) == 42);
+  logoutChild = 0;
+  CHECK(!appSpecAvailable(&logoutConfig, "bspc 'unfinished"));
+  CHECK(!appSpecAvailable(&logoutConfig, "bspc trailing\\"));
+  strcpy(logoutConfig.logoutCommand, "bspc quit");
+  CHECK(unlink(logoutMarker) == 0);
+  strcpy(logoutConfig.powerActions, "lock");
+  CHECK(powerActionExecute(&logoutConfig, "logout", &logoutChild) != 0);
+  CHECK(unlink(fakeClient) == 0);
+  strcpy(logoutConfig.powerActions, "logout");
+  CHECK(powerActionExecute(&logoutConfig, "logout", &logoutChild) != 0);
+  CHECK(!powerActionList(&logoutConfig, "logout", logoutEntry, 1));
   if (oldPath)
     CHECK(setenv("PATH", oldPathCopy, 1) == 0);
   else
@@ -1137,14 +1201,14 @@ int main(int argc, char **argv) {
   const struct {
     const char *name;
     const char *value;
-  } batteryAttributes[] = {{"capacity", "60\n"},
-                           {"status", "Not charging\n"},
-                           {"charge_now", "4982000\n"},
-                           {"charge_full", "8192000\n"},
-                           {"charge_full_design", "9600000\n"},
-                           {"current_now", "0\n"}};
+  } BATTERY_ATTRIBUTES[] = {{"capacity", "60\n"},
+                            {"status", "Not charging\n"},
+                            {"charge_now", "4982000\n"},
+                            {"charge_full", "8192000\n"},
+                            {"charge_full_design", "9600000\n"},
+                            {"current_now", "0\n"}};
   for (size_t i = 0;
-       i < sizeof(batteryAttributes) / sizeof(batteryAttributes[0]);
+       i < sizeof(BATTERY_ATTRIBUTES) / sizeof(BATTERY_ATTRIBUTES[0]);
        i++) {
     char attributePath[sizeof(batteryRoot) + 64];
     snprintf(attributePath,
@@ -1152,8 +1216,8 @@ int main(int argc, char **argv) {
              "%s/%s%s",
              batteryRoot,
              "BAT0/",
-             batteryAttributes[i].name);
-    CHECK(writeAtomic(attributePath, batteryAttributes[i].value, 0600) == 0);
+             BATTERY_ATTRIBUTES[i].name);
+    CHECK(writeAtomic(attributePath, BATTERY_ATTRIBUTES[i].value, 0600) == 0);
   }
   BatteryDetails details = {0};
   CHECK(batteryDetailsRead(batteryRoot, &details));
@@ -1167,7 +1231,7 @@ int main(int argc, char **argv) {
         details.healthPercent < 85.4);
   CHECK(details.currentNowValid && details.currentNow == 0);
   for (size_t i = 0;
-       i < sizeof(batteryAttributes) / sizeof(batteryAttributes[0]);
+       i < sizeof(BATTERY_ATTRIBUTES) / sizeof(BATTERY_ATTRIBUTES[0]);
        i++) {
     char attributePath[sizeof(batteryRoot) + 64];
     snprintf(attributePath,
@@ -1175,7 +1239,7 @@ int main(int argc, char **argv) {
              "%s/%s%s",
              batteryRoot,
              "BAT0/",
-             batteryAttributes[i].name);
+             BATTERY_ATTRIBUTES[i].name);
     CHECK(unlink(attributePath) == 0);
   }
   CHECK(rmdir(batteryPath) == 0);
@@ -1364,6 +1428,7 @@ int main(int argc, char **argv) {
   moduleWorkspaceEwmh(&cfg, &state, &snapshot);
   CHECK(state.focusedWorkspaceKnown);
   CHECK(state.focusedWorkspaceOccupied);
+  CHECK(strstr(state.workspace, "%{+w}"));
   CHECK(strstr(state.workspace, "workspace|0") != NULL);
   CHECK(strstr(state.workspace, "workspace|1") != NULL);
   CHECK(strstr(state.workspace, cfg.colorFocusedOccupied) != NULL);
@@ -1405,6 +1470,7 @@ int main(int argc, char **argv) {
   moduleWorkspace(&cfg, &state, workspaceReport);
   for (size_t i = 0; i < 9; i++)
     CHECK(strstr(state.workspace, numberIcons[i]) != NULL);
+  CHECK(strstr(state.workspace, "%{+w}"));
   CHECK(strstr(state.workspace, "workspace|one:") != NULL);
   CHECK(strstr(state.workspace, "workspace|nine:") != NULL);
   CHECK(strstr(state.workspace, " ten ") != NULL);

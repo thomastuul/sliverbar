@@ -207,16 +207,27 @@ The value
 .B auto
 for
 .B power_actions
-considers every known action and lets systemd-logind hide unavailable ones.
+considers logind actions and lets systemd-logind hide unavailable ones.
 Alternatively, both settings accept comma-separated ordered subsets of
 .BR lock ,
 .BR suspend ,
 .BR hibernate ,
 .BR suspend_then_hibernate ,
 .BR hybrid_sleep ,
+.BR logout ,
 .BR reboot ,
 and
 .BR poweroff .
+.TP
+.B logout_command
+Set a session-specific command such as bspc quit and include logout in power_actions.
+Include logout in power_confirm for a confirmation prompt. Automatic mode excludes logout.
+.TP
+.B workspace_underline
+Workspace underline thickness in pixels (0 to 32), capped at one eighth of the usable module height (at least one pixel if two or more are available). Zero disables it. Defaults to underline.
+.TP
+.B color_workspace_underline
+Workspace underline color in #RRGGBB format. Defaults to color_network.
 .SS Read-only agenda
 .TP
 .B agenda_provider

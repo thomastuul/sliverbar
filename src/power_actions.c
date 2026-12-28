@@ -1,5 +1,6 @@
 #include "power_actions.h"
 
+#include "app_launcher.h"
 #include "panel.h"
 
 #include <stdio.h>
@@ -45,6 +46,7 @@ static const PowerDefinition DEFINITIONS[] = {
      "Hybrider Schlafmodus",
      "CanHybridSleep",
      "HybridSleep"},
+    {"logout", "", "Log out", "Abmelden", NULL, NULL},
     {"reboot", "", "Restart", "Neustart", "CanReboot", "Reboot"},
     {"poweroff", "", "Power off", "Ausschalten", "CanPowerOff", "PowerOff"},
 };
@@ -150,7 +152,7 @@ bool powerActionAllowed(const char *selection, const char *id) {
   if (!selection || !id || !*id)
     return false;
   if (!strcmp(selection, "auto"))
-    return definitionForId(id, strlen(id)) != NULL;
+    selection = AUTO_ACTIONS;
   const char *cursor = selection;
   size_t idLength = strlen(id);
   while (*cursor) {
@@ -186,9 +188,10 @@ PowerActionQueryStatus powerActionQuery(const PanelConfig *config,
     return POWER_ACTION_QUERY_COMPLETE;
 #ifdef HAVE_GIO
   GDBusProxy *proxy = loginProxy();
-  if (!proxy)
-    return POWER_ACTION_QUERY_FAILED;
+  bool queryFailed = !proxy;
+#else
   bool queryFailed = false;
+#endif
   const char *cursor =
       selection && !strcmp(selection, "auto") ? AUTO_ACTIONS : selection;
   while (cursor && *cursor && *count < capacity) {
@@ -202,19 +205,34 @@ PowerActionQueryStatus powerActionQuery(const PanelConfig *config,
       length--;
     const PowerDefinition *definition = definitionForId(cursor, length);
     cursor = end ? end + 1 : cursor + length;
-    if (!definition ||
-        (!strcmp(definition->id, "lock") && !sessionLockerAvailable()))
+    if (!definition)
       continue;
-    CapabilityStatus status = capability(proxy,
-                                         definition->canMethod,
-                                         actions[*count].authorization,
-                                         sizeof(actions[*count].authorization));
-    if (status == CAPABILITY_FAILED) {
-      queryFailed = true;
+    if (!strcmp(definition->id, "logout")) {
+      if (!appSpecAvailable(config, config->logoutCommand))
+        continue;
+      snprintf(actions[*count].authorization,
+               sizeof(actions[*count].authorization),
+               "configured");
+    } else {
+#ifdef HAVE_GIO
+      if (!proxy ||
+          (!strcmp(definition->id, "lock") && !sessionLockerAvailable()))
+        continue;
+      CapabilityStatus status =
+          capability(proxy,
+                     definition->canMethod,
+                     actions[*count].authorization,
+                     sizeof(actions[*count].authorization));
+      if (status == CAPABILITY_FAILED) {
+        queryFailed = true;
+        continue;
+      }
+      if (status != CAPABILITY_ALLOWED)
+        continue;
+#else
       continue;
+#endif
     }
-    if (status != CAPABILITY_ALLOWED)
-      continue;
     snprintf(
         actions[*count].id, sizeof(actions[*count].id), "%s", definition->id);
     snprintf(actions[*count].glyph,
@@ -228,15 +246,12 @@ PowerActionQueryStatus powerActionQuery(const PanelConfig *config,
                                            : definition->labelEn);
     (*count)++;
   }
-  g_object_unref(proxy);
+#ifdef HAVE_GIO
+  if (proxy)
+    g_object_unref(proxy);
+#endif
   return *count == 0 && queryFailed ? POWER_ACTION_QUERY_FAILED
                                     : POWER_ACTION_QUERY_COMPLETE;
-#else
-  (void)config;
-  (void)selection;
-  (void)capacity;
-  return POWER_ACTION_QUERY_COMPLETE;
-#endif
 }
 
 size_t powerActionList(const PanelConfig *config,
@@ -248,6 +263,19 @@ size_t powerActionList(const PanelConfig *config,
   return count;
 }
 
+const char *powerBackendName(const PowerAction *actions, size_t count) {
+  bool configured = false, logind = false;
+  for (size_t i = 0; i < count; i++) {
+    if (!strcmp(actions[i].id, "logout"))
+      configured = true;
+    else
+      logind = true;
+  }
+  if (configured)
+    return logind ? "mixed" : "configured";
+  return logind ? "logind-dbus" : "unavailable";
+}
+
 unsigned powerActionRetryDelay(unsigned failedAttempts) {
   static const unsigned DELAYS[] = {1, 2, 4, 8, 16, 32};
   if (failedAttempts == 0 ||
@@ -256,7 +284,17 @@ unsigned powerActionRetryDelay(unsigned failedAttempts) {
   return DELAYS[failedAttempts - 1];
 }
 
-int powerActionExecute(const char *id) {
+int powerActionExecute(const PanelConfig *config,
+                       const char *id,
+                       pid_t *logoutPid) {
+  if (!strcmp(id, "logout")) {
+    if (!powerActionAllowed(config->powerActions, id) ||
+        !appSpecAvailable(config, config->logoutCommand))
+      return -1;
+    if (!logoutPid || *logoutPid > 0)
+      return -1;
+    return appLaunchSpecTracked(config, config->logoutCommand, logoutPid);
+  }
 #ifdef HAVE_GIO
   const PowerDefinition *definition = NULL;
   for (size_t i = 0; i < sizeof(DEFINITIONS) / sizeof(DEFINITIONS[0]); i++)

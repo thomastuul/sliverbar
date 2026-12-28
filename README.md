@@ -379,10 +379,11 @@ only actions reported as `yes` or `challenge`. Lock is immediate; sleep,
 hibernate, hybrid sleep, suspend-then-hibernate, reboot, and poweroff open a
 confirmation popup with Cancel selected. If Sliverbar's inhibitor is active,
 confirmation releases it before a sleep request and restores it if the request
-fails. A generic logout entry is intentionally not guessed because safe logout
-is session- or WM-specific.
+fails. For a session-specific logout entry, set `logout_command=bspc quit`
+on bspwm and include `logout` in both `power_actions` and `power_confirm`.
+Omit `logout` from the first list to hide it or from the second to skip confirmation.
 
-`power_actions=auto` considers every known action in the order `lock`,
+`power_actions=auto` considers logind actions in the order `lock`,
 `suspend`, `hibernate`, `suspend_then_hibernate`, `hybrid_sleep`, `reboot`, and
 `poweroff`, then hides entries unavailable through logind. An ordered
 comma-separated subset can be configured instead to restrict or reorder the
