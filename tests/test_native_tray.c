@@ -119,7 +119,8 @@ static void checkAnchors(xcb_connection_t *manager,
 static void checkPopupPosition(NativeTray *tray,
                                xcb_connection_t *c,
                                xcb_screen_t *screen,
-                               xcb_window_t icon) {
+                               xcb_window_t icon,
+                               int trayRight) {
   xcb_atom_t leader = atom(c, "WM_CLIENT_LEADER");
   xcb_atom_t type = atom(c, "_NET_WM_WINDOW_TYPE");
   xcb_atom_t popup = atom(c, "_NET_WM_WINDOW_TYPE_POPUP_MENU");
@@ -156,9 +157,9 @@ static void checkPopupPosition(NativeTray *tray,
                                   .window = menu,
                                   .override_redirect = 1};
     nativeTrayHandleEvent(tray, (const xcb_generic_event_t *)&map);
-    checkWindow(c, menu, i < 2 ? initial : 886, 150, true);
+    checkWindow(c, menu, i < 2 ? initial : trayRight - 150, 150, true);
     if (i == 3)
-      checkWindow(c, previous, 886, 150, false);
+      checkWindow(c, previous, trayRight - 150, 150, false);
     previous = menu;
   }
 }
@@ -235,13 +236,16 @@ int main(void) {
   CHECK(nativeTrayWidth(tray) == 86);
   checkAnchors(manager, client, screen->root, icons, 3);
   nativeTraySetY(tray, 4);
-  nativeTrayLayout(tray, 950);
+  // The pointer must reach the icon even on a small Xvfb screen.
+  int trayRight =
+      screen->width_in_pixels < 1100 ? screen->width_in_pixels : 1100;
+  nativeTrayLayout(tray, trayRight - 86);
   checkAnchors(manager, client, screen->root, icons, 3);
   checkWindow(manager, icons[2], 0, 28, true);
   checkWindow(manager, containers[2], 0, 28, true);
   checkWindow(manager, containers[1], 29, 28, true);
   checkWindow(manager, containers[0], 58, 28, true);
-  checkPopupPosition(tray, manager, screen, icons[2]);
+  checkPopupPosition(tray, manager, screen, icons[2], trayRight);
 
   /* Hidden middle and leading icons must not leave empty slots or gaps. */
   setMapped(client, icons[1], xembedInfo, false);

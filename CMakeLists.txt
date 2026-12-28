@@ -271,6 +271,9 @@ if(BUILD_TESTING)
                      COMMAND ${XVFB_RUN} -a $<TARGET_FILE:test_floating>)
             add_test(NAME native_tray_visibility
                      COMMAND ${XVFB_RUN} -a $<TARGET_FILE:test_native_tray>)
+            add_test(NAME native_tray_small_screen
+                     COMMAND ${XVFB_RUN} -a -s "-screen 0 800x600x24"
+                             $<TARGET_FILE:test_native_tray>)
             add_test(
                 NAME native_panel_smoke
                 COMMAND ${XVFB_RUN} -a $<TARGET_FILE:sliverbar>
